@@ -4,7 +4,7 @@
 
 kenshoo (from the Japanese 検証, *kenshō*, "verification") restores your latest database backup into a throwaway database, runs checks against the restored data, and reports whether the backup is really usable. A backup job that finishes with "success" only proves a file was written. kenshoo proves the file works.
 
-> **Status: early development, not released yet.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and reports through logs and the exit code. It ships as a signed container image and a Helm chart (CronJob), but the chart has only been dry-run on a local cluster so far. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
+> **Status: early development, first release coming.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and reports through logs and the exit code. It ships as a signed container image and a Helm chart (CronJob). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -86,12 +86,12 @@ The pipeline signs the image, the cluster refuses anything unsigned, and the ver
 - [x] Postgres query layer, built-in checks and custom SQL checks
 - [ ] Prometheus metrics and Telegram alerts
 - [x] Signed container image and Helm chart
-- [ ] Run it in the cluster with a real backup (Argo CD Application)
+- [x] Run it in the cluster with a real backup (Argo CD Application)
 - [ ] Additional restorers (WAL-G, pgBackRest)
 
 ## Contributing
 
-The project is just getting started. Issues and ideas are welcome. Please open an issue before starting a large change, so we can agree on the approach first. All changes go through pull requests.
+The project is just getting started. Issues and ideas are welcome. Please open an issue before starting a large change, so we can agree on the approach first. All changes go through pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md) for how to build and test.
 
 ## Security
 
