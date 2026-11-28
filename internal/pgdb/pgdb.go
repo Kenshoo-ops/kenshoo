@@ -119,7 +119,14 @@ func Provision(ctx context.Context, adminDSN string) (Database, error) {
 	if err != nil {
 		return Database{}, fmt.Errorf("generate database name: %w", err)
 	}
+	password, err := newPassword()
+	if err != nil {
+		return Database{}, fmt.Errorf("generate role password: %w", err)
+	}
 	dsn, err := withDatabase(adminDSN, name)
+	if err == nil {
+		dsn, err = withRole(dsn, name, password)
+	}
 	if err != nil {
 		return Database{}, err
 	}
@@ -139,10 +146,21 @@ func Provision(ctx context.Context, adminDSN string) (Database, error) {
 		return Database{}, err
 	}
 
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
-		return Database{}, fmt.Errorf("create database %s (the admin role needs the CREATEDB privilege): %w", name, err)
+	db := Database{name: name, adminDSN: adminDSN, dsn: dsn, serverMajor: major}
+	ident := pgx.Identifier{name}.Sanitize()
+	steps := []struct{ what, sql string }{
+		{"create role", "CREATE ROLE " + ident + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'"},
+		{"create database", "CREATE DATABASE " + ident + " OWNER " + ident},
+		{"revoke public access to", "REVOKE ALL ON DATABASE " + ident + " FROM PUBLIC"},
 	}
-	return Database{name: name, adminDSN: adminDSN, dsn: dsn, serverMajor: major}, nil
+	for _, s := range steps {
+		if _, err := conn.Exec(ctx, s.sql); err != nil {
+			// Drop is idempotent: it removes whatever was created before the failure.
+			_ = db.Drop(ctx)
+			return Database{}, fmt.Errorf("%s %s (the admin role must be a superuser, or have CREATEDB and CREATEROLE): %w", s.what, name, err)
+		}
+	}
+	return db, nil
 }
 
 // Drop removes the database. It refuses to touch any database kenshoo did not create, and it
@@ -163,6 +181,10 @@ func (d Database) Drop(ctx context.Context) error {
 
 	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{d.name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("drop database %s: %w", d.name, err)
+	}
+	// The database goes first: a role that still owns a database cannot be dropped.
+	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{d.name}.Sanitize()); err != nil {
+		return fmt.Errorf("drop role %s: %w", d.name, err)
 	}
 	return nil
 }
@@ -211,4 +233,24 @@ func (d Database) QueryScalar(ctx context.Context, sql string) (string, error) {
 		return "", errors.New("query returned NULL")
 	}
 	return value, nil
+}
+
+// newPassword returns a random password for the per-run role. It is hex only, so it can be
+// written into a SQL string literal without any escaping.
+func newPassword() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// withRole returns dsn with its user and password replaced. Everything else is kept.
+func withRole(dsn, role, password string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", errors.New("invalid DSN")
+	}
+	u.User = url.UserPassword(role, password)
+	return u.String(), nil
 }

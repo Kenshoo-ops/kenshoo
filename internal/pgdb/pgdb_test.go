@@ -9,6 +9,32 @@ import (
 	"time"
 )
 
+func TestNewPasswordIsHexAndUnique(t *testing.T) {
+	re := regexp.MustCompile(`^[0-9a-f]{32}$`)
+	a, err := newPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := newPassword()
+	if !re.MatchString(a) || !re.MatchString(b) {
+		t.Errorf("passwords %q and %q do not match %s (hex only keeps the SQL literal safe)", a, b, re)
+	}
+	if a == b {
+		t.Error("two generated passwords are equal")
+	}
+}
+
+func TestWithRoleReplacesOnlyTheCredentials(t *testing.T) {
+	got, err := withRole("postgres://admin:pw@db.example:5433/kenshoo_verify_ab?sslmode=require", "kenshoo_verify_ab", "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "postgres://kenshoo_verify_ab:abc123@db.example:5433/kenshoo_verify_ab?sslmode=require"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestNewNameFormatAndUniqueness(t *testing.T) {
 	re := regexp.MustCompile(`^kenshoo_verify_[0-9a-f]{16}$`)
 	a, err := newName()
