@@ -73,6 +73,84 @@ func TestDropStillWorksAfterTheContextEnded(t *testing.T) {
 	}
 }
 
+func roleExists(t *testing.T, name string) bool {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := connect(ctx, adminDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConn(conn)
+	var n string
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname = $1", name).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n != "0"
+}
+
+func TestRestoreRoleIsNotPowerful(t *testing.T) {
+	db := mustProvision(t)
+	ctx := context.Background()
+	if got, err := db.QueryScalar(ctx, "SELECT current_user"); err != nil || got != db.Name() {
+		t.Fatalf("current_user = (%q, %v), want the per-run role %q", got, err, db.Name())
+	}
+	got, err := db.QueryScalar(ctx, "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = current_user")
+	if err != nil || got != "f" {
+		t.Errorf("the per-run role has extra privileges: got (%q, %v)", got, err)
+	}
+}
+
+func TestRestoreRoleCannotRunProgramsOrReadFiles(t *testing.T) {
+	db := mustProvision(t)
+	ctx := context.Background()
+	conn, err := connect(ctx, db.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConn(conn)
+	for _, sql := range []string{"COPY (SELECT 1) TO PROGRAM 'true'", "SELECT pg_read_file('/etc/passwd')"} {
+		_, err := conn.Exec(ctx, sql)
+		if err == nil || !strings.Contains(err.Error(), "SQLSTATE 42501") {
+			t.Errorf("%s: error = %v, want permission denied (SQLSTATE 42501)", sql, err)
+		}
+	}
+}
+
+func TestDropRemovesTheRole(t *testing.T) {
+	db := mustProvision(t)
+	if !roleExists(t, db.Name()) {
+		t.Fatal("the role was not created")
+	}
+	if err := db.Drop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if roleExists(t, db.Name()) {
+		t.Error("the role still exists after Drop")
+	}
+}
+
+func TestPublicCannotConnectToTheRestoreDatabase(t *testing.T) {
+	db := mustProvision(t)
+	ctx := context.Background()
+	conn, err := connect(ctx, adminDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConn(conn)
+	probe := "kenshoo_probe_" + strings.TrimPrefix(db.Name(), namePrefix)
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+probe); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), "DROP ROLE "+probe) }()
+	var canConnect bool
+	if err := conn.QueryRow(ctx, "SELECT has_database_privilege($1, $2, 'CONNECT')", probe, db.Name()).Scan(&canConnect); err != nil {
+		t.Fatal(err)
+	}
+	if canConnect {
+		t.Error("an unrelated role can connect to the restore database: PUBLIC access was not revoked")
+	}
+}
+
 func TestQueryScalar(t *testing.T) {
 	db := mustProvision(t)
 	ctx := context.Background()

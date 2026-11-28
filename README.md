@@ -103,7 +103,7 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Throwaway server and exit codes
 
-kenshoo restores into a database it creates itself on a throwaway PostgreSQL server and drops it afterwards. It never touches any other database. Set `KENSHOO_ADMIN_DSN` to that server (the role needs `CREATEDB`); the server's major version must equal `target.version`.
+kenshoo restores into a database it creates itself on a throwaway PostgreSQL server and drops it afterwards. It never touches any other database. Set `KENSHOO_ADMIN_DSN` to that server (a superuser, or a role with `CREATEDB` and `CREATEROLE`); the server's major version must equal `target.version`.
 
 | Exit code | Meaning |
 |---|---|
@@ -114,6 +114,10 @@ kenshoo restores into a database it creates itself on a throwaway PostgreSQL ser
 | 4 | The store holds no backup |
 | 5 | The backup could not be restored: the backup is bad |
 | 6 | Restored, but a data check failed: the backup is bad |
+
+### What the restore runs as
+
+A backup is code: `pg_restore` replays SQL. So for each run kenshoo creates a one-off role (`NOSUPERUSER`, owning only the throwaway database), restores and runs the checks as that role, then drops the database and the role. A hostile dump therefore cannot run programs or read files on the server. The price: a dump that needs superuser, for example one that creates an extension that is not marked trusted (such as `postgis`), cannot be restored and exits 5.
 
 ### Debugging a failed restore
 
