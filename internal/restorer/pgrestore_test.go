@@ -88,6 +88,7 @@ func TestParseTargetRejectsBadDSNsWithoutLeakingThePassword(t *testing.T) {
 		"postgres://u:secret@localhost/x=y",
 		"postgres://u:secret@localhost/-flag",
 		"postgres://u:secret@localhost/db name",
+		"postgres://u:secret@localhost/a/b",
 	} {
 		_, _, err := parseTarget(nil, dsn)
 		if err == nil {
