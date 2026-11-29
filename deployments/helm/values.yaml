@@ -49,3 +49,16 @@ config:
   checks: []
   limits:
     restore_timeout: 15m
+
+# Network isolation of the run: deny-all ingress, and egress to DNS and the object store only.
+# A hostile backup then cannot reach the cluster or the internet. Needs a CNI that enforces
+# NetworkPolicy (k3s does by default).
+networkPolicy:
+  enabled: true
+  # Where the object store is, as NetworkPolicy peers and ports; required while enabled.
+  # Policies match pod IPs and container ports after the Service's NAT, so name the store's
+  # pods (labels) and their container port, not the Service. A store outside the cluster needs
+  # an ipBlock, because policies cannot match hostnames. For example:
+  #   to: [{ipBlock: {cidr: 203.0.113.0/24}}]
+  #   ports: [{port: 443, protocol: TCP}]
+  objectStore: {}
