@@ -4,7 +4,7 @@ Thank you for helping keep kenshoo and its users safe.
 
 ## Supported versions
 
-kenshoo is in early development and has no stable release yet. Security fixes are applied to the `main` branch. Once versioned releases exist, this section will list which versions receive fixes.
+kenshoo is in early development. Security fixes are applied to the `main` branch and released as a new patch version. Only the latest release (currently v0.1.x) is supported: older releases do not receive fixes, so upgrade to the latest.
 
 ## Reporting a vulnerability
 
