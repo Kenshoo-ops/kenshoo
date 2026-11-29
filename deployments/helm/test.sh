@@ -12,14 +12,14 @@ eq() {
   local name=$1 kind=$2 expr=$3 want=$4 out got; shift 4
   out=$(render "$@") || { fail "$name" "helm template failed: $out"; return; }
   got=$(printf '%s\n' "$out" | yq "select(.kind == \"$kind\") | $expr" 2>&1)
-  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name" "got:  $got" "want: $want"; fi
+  if [[ "$got" = "$want" ]]; then pass "$name"; else fail "$name" "got:  $got" "want: $want"; fi
 }
 # eq_cfg NAME YQ_EXPR WANT [helm args]: the same for the YAML file inside the ConfigMap
 eq_cfg() {
   local name=$1 expr=$2 want=$3 out got; shift 3
   out=$(render "$@") || { fail "$name" "helm template failed: $out"; return; }
   got=$(printf '%s\n' "$out" | yq 'select(.kind == "ConfigMap") | .data["kenshoo.yaml"]' | yq "$expr" 2>&1)
-  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name" "got:  $got" "want: $want"; fi
+  if [[ "$got" = "$want" ]]; then pass "$name"; else fail "$name" "got:  $got" "want: $want"; fi
 }
 # refuses NAME MESSAGE [helm args]: rendering must fail, and the error must contain MESSAGE
 refuses() {
@@ -83,5 +83,5 @@ refuses "a tag instead of a digest is refused" "must look like sha256" --set ima
 refuses "an empty digest is refused" "image.digest is required" --set image.digest=
 
 echo
-if [ "$failures" -ne 0 ]; then echo "$failures check(s) failed"; exit 1; fi
+if [[ "$failures" -ne 0 ]]; then echo "$failures check(s) failed"; exit 1; fi
 echo "all checks passed"
