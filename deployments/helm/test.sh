@@ -45,6 +45,32 @@ eq "credentials come from the named Secret" CronJob "$P"'.containers[0].env[] | 
 img=$(render | yq 'select(.kind == "CronJob") | '"$P"'.containers[0].image')
 if [[ $img =~ ^ghcr\.io/kenshoo-ops/kenshoo@sha256:[0-9a-f]{64}$ ]]; then pass "the image is pinned by digest"; else fail "the image is pinned by digest" "got: $img"; fi
 
+eq "the pod is isolated for ingress and egress" NetworkPolicy '.spec.policyTypes | join(",")' "Ingress,Egress"
+eq "nothing may connect in" NetworkPolicy '.spec.ingress | length' 0
+eq "only DNS and the object store may be reached" NetworkPolicy '.spec.egress | length' 2
+eq "DNS is allowed to CoreDNS only" NetworkPolicy '.spec.egress[0].to[0].podSelector.matchLabels["k8s-app"]' kube-dns
+eq "DNS works over UDP and TCP" NetworkPolicy '.spec.egress[0].ports | map(.protocol) | join(",")' "UDP,TCP"
+eq "the object store peer comes from the values" NetworkPolicy '.spec.egress[1].to[0].ipBlock.cidr' 203.0.113.0/24
+eq "the object store port comes from the values" NetworkPolicy '.spec.egress[1].ports[0].port' 443
+eq "the policy can be switched off" NetworkPolicy '.kind' "" --set networkPolicy.enabled=false --set-json 'networkPolicy.objectStore.to=[]'
+refuses "an enabled policy without an object store is refused" "networkPolicy.objectStore.to is required" --set-json 'networkPolicy.objectStore.to=[]'
+refuses "an enabled policy without a port is refused" "networkPolicy.objectStore.ports is required" --set-json 'networkPolicy.objectStore.ports=[]'
+
+# The policy must select the job's pods: if the labels ever drift apart, it selects nothing
+# and the job runs unprotected without any error.
+policy_selects_the_pods() {
+  local name="the policy selects the job's pods" out sel pod pair
+  out=$(render) || { fail "$name" "helm template failed: $out"; return; }
+  sel=$(printf '%s\n' "$out" | yq 'select(.kind == "NetworkPolicy") | .spec.podSelector.matchLabels | to_entries | .[] | .key + "=" + .value')
+  pod=$(printf '%s\n' "$out" | yq "select(.kind == \"CronJob\") | .spec.jobTemplate.spec.template.metadata.labels | to_entries | .[] | .key + \"=\" + .value")
+  [ -n "$sel" ] || { fail "$name" "the policy selects nothing"; return; }
+  while IFS= read -r pair; do
+    printf '%s\n' "$pod" | grep -qxF "$pair" || { fail "$name" "the pod template lacks the label $pair"; return; }
+  done <<< "$sel"
+  pass "$name"
+}
+policy_selects_the_pods
+
 eq_cfg "target.version defaults to postgres.major" '.target.version' 16
 eq_cfg "target.version follows postgres.major" '.target.version' 15 --set postgres.major=15
 eq_cfg "the user cannot override the generated target" '.target.version' 16 --set config.target.version=99
