@@ -63,7 +63,7 @@ policy_selects_the_pods() {
   out=$(render) || { fail "$name" "helm template failed: $out"; return; }
   sel=$(printf '%s\n' "$out" | yq 'select(.kind == "NetworkPolicy") | .spec.podSelector.matchLabels | to_entries | .[] | .key + "=" + .value')
   pod=$(printf '%s\n' "$out" | yq "select(.kind == \"CronJob\") | .spec.jobTemplate.spec.template.metadata.labels | to_entries | .[] | .key + \"=\" + .value")
-  [ -n "$sel" ] || { fail "$name" "the policy selects nothing"; return; }
+  [[ -n "$sel" ]] || { fail "$name" "the policy selects nothing"; return; }
   while IFS= read -r pair; do
     printf '%s\n' "$pod" | grep -qxF "$pair" || { fail "$name" "the pod template lacks the label $pair"; return; }
   done <<< "$sel"
