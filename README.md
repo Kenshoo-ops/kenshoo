@@ -4,7 +4,7 @@
 
 kenshoo (from the Japanese 検証, *kenshō*, "verification") restores your latest database backup into a throwaway database, runs checks against the restored data, and reports whether the backup is really usable. A backup job that finishes with "success" only proves a file was written. kenshoo proves the file works.
 
-> **Status: early development, v0.1.0 is the first release.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and reports through logs and the exit code. It ships as a signed container image and a Helm chart (CronJob). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
+> **Status: early development, current release v0.1.1.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and reports through logs and the exit code. It ships as a signed container image and a Helm chart (CronJob). The restore is isolated: it runs as a one-off non-superuser database role, and the chart's NetworkPolicy lets the Pod reach only DNS and the object store (see [What the restore runs as](#what-the-restore-runs-as) and [Network isolation](#network-isolation)). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -26,7 +26,7 @@ The main signal is **time since the last verified restore**: the number that tel
 
 ## Configuration
 
-*The shape of the config. It may still change before the first release. A check's query must return one number (for durations, return seconds); `expect` compares it.*
+*The shape of the config. It may still change before v1.0. A check's query must return one number (for durations, return seconds); `expect` compares it.*
 
 ```yaml
 source:
@@ -50,6 +50,39 @@ checks:
     expect: "< 26h"
 limits:
   restore_timeout: 15m
+```
+
+## Run it on Kubernetes
+
+The Helm chart in `deployments/helm` runs kenshoo as a CronJob. Each run is one Pod: the kenshoo container plus a PostgreSQL sidecar that is the throwaway server (loopback only, nothing to configure). The image is pinned by digest and signed by the build pipeline.
+
+Minimum values (everything else has a default):
+
+```yaml
+credentialsSecret: kenshoo-s3   # existing Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+config:
+  source:
+    storage:
+      bucket: db-backups
+      region: <region>
+      prefix: my-app/
+      # endpoint: http://store.example.svc:3900   # for a self-hosted S3-compatible store
+  checks:
+    - name: users-not-empty
+      sql: "SELECT count(*) FROM users"
+      expect: "> 0"
+networkPolicy:
+  objectStore:   # required: where the object store is, see "Network isolation"
+    to:
+      - ipBlock: {cidr: 203.0.113.0/24}
+    ports:
+      - {port: 443, protocol: TCP}
+```
+
+From a clone of this repository:
+
+```sh
+helm install kenshoo deployments/helm -f my-values.yaml
 ```
 
 ## Scope
@@ -87,6 +120,7 @@ The pipeline signs the image, the cluster refuses anything unsigned, and the ver
 - [ ] Prometheus metrics and Telegram alerts
 - [x] Signed container image and Helm chart
 - [x] Run it in the cluster with a real backup (Argo CD Application)
+- [x] Restore isolation: a one-off non-superuser role and a NetworkPolicy ([ADR-0005](https://github.com/Kenshoo-ops/kenshoo-platform/blob/main/docs/adr/0005-restore-isolation-role-and-network.md))
 - [ ] Additional restorers (WAL-G, pgBackRest)
 
 ## Contributing
@@ -118,6 +152,17 @@ kenshoo restores into a database it creates itself on a throwaway PostgreSQL ser
 ### What the restore runs as
 
 A backup is code: `pg_restore` replays SQL. So for each run kenshoo creates a one-off role (`NOSUPERUSER`, owning only the throwaway database), restores and runs the checks as that role, then drops the database and the role. A hostile dump therefore cannot run programs or read files on the server. The price: a dump that needs superuser, for example one that creates an extension that is not marked trusted (such as `postgis`), cannot be restored and exits 5.
+
+### Network isolation
+
+With the chart, the Pod gets a NetworkPolicy: all ingress is denied, and egress is allowed only to CoreDNS and to the object store you describe in `networkPolicy.objectStore`. A hostile backup therefore cannot reach the rest of the cluster or the internet. Rendering fails with a clear message if `objectStore.to` or `.ports` is missing; set `networkPolicy.enabled=false` to opt out.
+
+- A policy matches Pod IPs and container ports after a Service's NAT. For an in-cluster store, name the store's Pods (labels) and their container port, not the Service.
+- A policy cannot match a hostname. For a store outside the cluster, give its IP range with `ipBlock`; those ranges can change.
+- It needs a CNI that enforces NetworkPolicy (k3s does by default). A CNI that ignores NetworkPolicy ignores this silently.
+- DNS stays open, so a low-bandwidth channel through the cluster resolver remains.
+
+The reasoning and the trade-offs are in [ADR-0005](https://github.com/Kenshoo-ops/kenshoo-platform/blob/main/docs/adr/0005-restore-isolation-role-and-network.md).
 
 ### Debugging a failed restore
 
