@@ -3,6 +3,7 @@ package restorer
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 
@@ -42,7 +43,7 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix str
 		return Artifact{}, fmt.Errorf(format, args...)
 	}
 
-	if err := store.Download(ctx, obj.Key, f); err != nil {
+	if err := store.Download(ctx, obj.Key, &limitWriter{w: f, left: obj.Size}); err != nil {
 		return fail("download %q: %w", obj.Key, err)
 	}
 	if err := f.Close(); err != nil {
@@ -69,4 +70,20 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix str
 // could not run (pg_restore missing, deadline reached).
 func (pgDump) Restore(ctx context.Context, a Artifact, t Target) error {
 	return (pgDump{}).restore(ctx, execRunner, a, t)
+}
+
+// limitWriter refuses a write that would pass the size the store advertised for the object, so a
+// store that sends more than it promised cannot fill the disk before the size check runs.
+type limitWriter struct {
+	w    io.Writer
+	left int64
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > l.left {
+		return 0, fmt.Errorf("body is larger than the advertised size")
+	}
+	n, err := l.w.Write(p)
+	l.left -= int64(n)
+	return n, err
 }
