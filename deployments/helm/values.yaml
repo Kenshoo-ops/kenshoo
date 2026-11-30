@@ -8,7 +8,8 @@ schedule: "17 3 * * *"
 timeZone: "Etc/UTC"
 
 job:
-  # Must be longer than config.limits.restore_timeout, or Kubernetes kills the run first.
+  # Must exceed config.limits.restore_timeout by at least 5 minutes (pod startup), or Kubernetes
+  # kills the run first. The chart refuses to render otherwise (templates/validate.yaml).
   activeDeadlineSeconds: 1800
   startingDeadlineSeconds: 600
   successfulJobsHistoryLimit: 3

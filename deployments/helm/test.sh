@@ -81,6 +81,11 @@ refuses "a missing region is refused" "region is required" --set config.source.s
 refuses "no checks is refused" "at least one check" --set-json 'config.checks=[]'
 refuses "a tag instead of a digest is refused" "must look like sha256" --set image.digest=latest
 refuses "an empty digest is refused" "image.digest is required" --set image.digest=
+refuses "a deadline too short for the restore timeout is refused" "must be at least" --set config.limits.restore_timeout=45m
+refuses "a deadline one minute short of the margin is refused" "must be at least" --set config.limits.restore_timeout=26m
+eq "a deadline exactly at the margin is accepted" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1800 --set config.limits.restore_timeout=25m
+eq "an unset restore timeout uses the 15m default" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1800 --set config.limits.restore_timeout=null
+refuses "a restore timeout that is not a duration is refused" "invalid duration" --set config.limits.restore_timeout=forever
 
 echo
 if [[ "$failures" -ne 0 ]]; then echo "$failures check(s) failed"; exit 1; fi

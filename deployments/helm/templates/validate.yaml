@@ -1,0 +1,15 @@
+{{- /*
+Refuses to render when the Job's hard deadline cannot fit the run. The deadline covers the whole
+pod (scheduling, image pulls, the Postgres sidecar starting), not only kenshoo's own
+limits.restore_timeout, so it needs a margin on top. Durations are read by Go's
+time.ParseDuration (through dateModify), the same parser kenshoo uses for its config.
+The 15m fallback mirrors DefaultRestoreTimeout in internal/config/config.go: keep them equal.
+*/ -}}
+{{- $base := mustToDate "2006-01-02" "2000-01-01" -}}
+{{- $timeout := dig "limits" "restore_timeout" "15m" .Values.config | toString -}}
+{{- $restore := sub ((mustDateModify $timeout $base).Unix) ($base.Unix) -}}
+{{- $margin := 300 -}}
+{{- $deadline := int64 .Values.job.activeDeadlineSeconds -}}
+{{- if lt $deadline (add $restore $margin) -}}
+{{- fail (printf "job.activeDeadlineSeconds (%d) must be at least config.limits.restore_timeout (%s = %d s) plus %d s for pod startup" $deadline $timeout $restore $margin) -}}
+{{- end -}}
