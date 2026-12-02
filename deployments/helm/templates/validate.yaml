@@ -8,6 +8,11 @@ The 15m fallback mirrors DefaultRestoreTimeout in internal/config/config.go: kee
 {{- $base := mustToDate "2006-01-02" "2000-01-01" -}}
 {{- $timeout := dig "limits" "restore_timeout" "15m" .Values.config | toString -}}
 {{- $restore := sub ((mustDateModify $timeout $base).Unix) ($base.Unix) -}}
+{{- if eq (int64 $restore) 0 -}}
+{{- /* Go reads an unset or zero limits.restore_timeout as the 15m default */ -}}
+{{- $timeout = "15m" -}}
+{{- $restore = sub ((mustDateModify $timeout $base).Unix) ($base.Unix) -}}
+{{- end -}}
 {{- $margin := 300 -}}
 {{- $deadline := int64 .Values.job.activeDeadlineSeconds -}}
 {{- if lt $deadline (add $restore $margin) -}}
