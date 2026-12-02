@@ -10,7 +10,10 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/kenshoo ./cmd/kenshoo
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates postgresql16-client \
+# Bring every installed package to its fixed version, so a CVE fixed in the Alpine repo is
+# taken at build time even when the pinned base digest is older. A no-op once the base catches up.
+RUN apk upgrade --no-cache \
+&& apk add --no-cache ca-certificates postgresql16-client \
  && pg_restore --version | grep -q "(PostgreSQL) 16" \
  && adduser -D -H -u 65532 kenshoo
 COPY --from=build /out/kenshoo /usr/local/bin/kenshoo
