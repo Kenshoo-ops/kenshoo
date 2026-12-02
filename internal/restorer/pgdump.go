@@ -69,6 +69,9 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix str
 // fault a failure is: ErrRestoreFailed means the backup is bad, anything else means kenshoo
 // could not run (pg_restore missing, deadline reached).
 func (pgDump) Restore(ctx context.Context, a Artifact, t Target) error {
+	if err := (pgDump{}).preflight(ctx, execStream, a, t); err != nil {
+		return err
+	}
 	return (pgDump{}).restore(ctx, execRunner, a, t)
 }
 

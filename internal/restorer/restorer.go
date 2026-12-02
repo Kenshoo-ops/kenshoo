@@ -37,6 +37,8 @@ func (a Artifact) Remove() error {
 // Target is the empty database to restore into.
 type Target struct {
 	DSN string
+	// ServerMajor is the PostgreSQL major version of the throwaway server. 0 means unknown.
+	ServerMajor int
 	// Debug adds pg_restore's raw output to a failed-restore error. Off by default: the
 	// output can quote rows from the backup.
 	Debug bool

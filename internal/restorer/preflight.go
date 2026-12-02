@@ -2,8 +2,14 @@ package restorer
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -92,4 +98,87 @@ func (l *listParser) Info() archiveInfo {
 		l.endLine()
 	}
 	return l.info
+}
+
+const (
+	// ReasonDumpNewerThanServer: the backup needs a newer PostgreSQL than kenshoo has here.
+	ReasonDumpNewerThanServer = "dump_newer_than_server"
+	// ReasonUnreadableArchive: pg_restore could not even read the archive's table of contents.
+	ReasonUnreadableArchive = "unreadable_archive"
+)
+
+// PreflightError is a problem found before pg_restore ran. BadBackup says whose fault it is:
+// true means the backup (exit 5, like a failed restore), false means this environment
+// (exit 1, kenshoo could not judge). Detail never contains pg_restore output.
+type PreflightError struct {
+	Reason    string
+	Detail    string
+	BadBackup bool
+}
+
+func (e *PreflightError) Error() string { return e.Detail }
+
+// Is makes a bad-backup preflight error count as ErrRestoreFailed, so verify.Decide
+// treats it like a failed restore without knowing about this type.
+func (e *PreflightError) Is(target error) bool { return e.BadBackup && target == ErrRestoreFailed }
+
+// listEnv is the environment for `pg_restore --list`: the same allow-list as the restore
+// but no connection variables, because --list never connects. LC_ALL=C keeps pg_restore's
+// messages in English, so the "unsupported version" check does not depend on the locale.
+func listEnv(base []string) []string {
+	env := make([]string, 0, len(childEnvKeys)+1)
+	for _, kv := range base {
+		if key, _, ok := strings.Cut(kv, "="); ok && childEnvKeys[key] {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "LC_ALL=C")
+}
+
+// preflight asks the archive, before restoring, whether this environment can restore it.
+// `pg_restore --list` reads only the table of contents, never table data.
+func (pgDump) preflight(ctx context.Context, run listRunner, a Artifact, t Target) error {
+	if a.Path == "" {
+		return errors.New("pg_restore: artifact has no file")
+	}
+	if err := checkArchive(a.Path); err != nil {
+		return err
+	}
+	var p listParser
+	stderr, err := run(ctx, "pg_restore", []string{"--list", a.Path}, listEnv(os.Environ()), &p)
+	if err != nil {
+		return classifyList(ctx, err, stderr)
+	}
+	info := p.Info()
+	if t.ServerMajor > 0 && info.DumpedByMajor > t.ServerMajor {
+		return &PreflightError{
+			Reason: ReasonDumpNewerThanServer,
+			Detail: fmt.Sprintf("the backup was made by pg_dump %d but the throwaway server runs PostgreSQL %d: use a server image of version %d or newer",
+				info.DumpedByMajor, t.ServerMajor, info.DumpedByMajor),
+		}
+	}
+	return nil
+}
+
+// classifyList decides whose fault a failed `pg_restore --list` was. stderr is only
+// inspected, never copied into the error: it is not printed.
+func classifyList(ctx context.Context, err error, stderr string) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("pg_restore --list: %w", ctx.Err())
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return fmt.Errorf("run pg_restore --list: %w", err)
+	}
+	if strings.Contains(stderr, "unsupported version") {
+		return &PreflightError{
+			Reason: ReasonDumpNewerThanServer,
+			Detail: "the backup's archive format is newer than this image's pg_restore can read: use a kenshoo image with newer PostgreSQL client tools",
+		}
+	}
+	return &PreflightError{
+		Reason:    ReasonUnreadableArchive,
+		Detail:    fmt.Sprintf("pg_restore --list could not read the archive (exit status %d)", exitErr.ExitCode()),
+		BadBackup: true,
+	}
 }
