@@ -85,8 +85,9 @@ func (s *S3Store) Latest(ctx context.Context, prefix, suffix string) (Object, er
 			if o.Key == nil || o.LastModified == nil || strings.HasSuffix(*o.Key, "/") || !strings.HasSuffix(*o.Key, suffix) {
 				continue
 			}
-			if !found || o.LastModified.After(best.LastModified) {
-				best = Object{Key: *o.Key, Size: aws.ToInt64(o.Size), LastModified: *o.LastModified}
+			cand := Object{Key: *o.Key, Size: aws.ToInt64(o.Size), LastModified: *o.LastModified}
+			if !found || isNewer(cand, best) {
+				best = cand
 				found = true
 			}
 		}
