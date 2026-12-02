@@ -57,7 +57,7 @@ func TestRestoreRunsPgRestoreAgainstTheTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pg_restore was not run: %v", err)
 	}
-	want := []string{"--no-owner", "--no-acl", "--exit-on-error", "--dbname=kenshoo_abc", dump}
+	want := []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=kenshoo_abc", dump}
 	if got := strings.Split(strings.TrimSpace(string(args)), "\n"); !slices.Equal(got, want) {
 		t.Errorf("pg_restore args = %q, want exactly %q (the password must never be an argument)", got, want)
 	}

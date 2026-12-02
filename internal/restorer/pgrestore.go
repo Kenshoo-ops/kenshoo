@@ -155,7 +155,9 @@ func (pgDump) restore(ctx context.Context, run commandRunner, a Artifact, t Targ
 	if err := checkArchive(a.Path); err != nil {
 		return err
 	}
-	args := []string{"--no-owner", "--no-acl", "--exit-on-error", "--dbname=" + dbname, a.Path}
+	// --no-comments: a server image that already has an extension installed owns it, so the
+	// one-off role may not COMMENT ON it. That would fail a good backup with exit 5.
+	args := []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=" + dbname, a.Path}
 	stderr, err := run(ctx, "pg_restore", args, env)
 	return classifyRestore(ctx, err, stderr, t.Debug)
 }
