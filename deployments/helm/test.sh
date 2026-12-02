@@ -86,6 +86,9 @@ refuses "a deadline one minute short of the margin is refused" "must be at least
 eq "a deadline exactly at the margin is accepted" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1800 --set config.limits.restore_timeout=25m
 eq "an unset restore timeout uses the 15m default" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1800 --set config.limits.restore_timeout=null
 refuses "a restore timeout that is not a duration is refused" "invalid duration" --set config.limits.restore_timeout=forever
+refuses "a zero restore timeout means the 15m default, so a deadline one second short is refused" "must be at least" --set config.limits.restore_timeout=0 --set job.activeDeadlineSeconds=1199
+refuses "0s is the same as 0" "must be at least" --set config.limits.restore_timeout=0s --set job.activeDeadlineSeconds=1199
+eq "a zero restore timeout with a deadline exactly at the 15m margin is accepted" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1200 --set config.limits.restore_timeout=0 --set job.activeDeadlineSeconds=1200
 
 echo
 if [[ "$failures" -ne 0 ]]; then echo "$failures check(s) failed"; exit 1; fi
