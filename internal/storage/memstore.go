@@ -62,7 +62,7 @@ func (m *MemStore) Latest(ctx context.Context, prefix, suffix string) (Object, e
 		if !strings.HasPrefix(o.obj.Key, prefix) || !strings.HasSuffix(o.obj.Key, suffix) {
 			continue
 		}
-		if !found || o.obj.LastModified.After(best.LastModified) {
+		if !found || isNewer(o.obj, best) {
 			best, found = o.obj, true
 		}
 	}
