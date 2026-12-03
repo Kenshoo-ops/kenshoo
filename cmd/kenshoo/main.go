@@ -17,6 +17,7 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/check"
 	"github.com/Kenshoo-ops/kenshoo/internal/config"
 	"github.com/Kenshoo-ops/kenshoo/internal/pgdb"
+	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 	"github.com/Kenshoo-ops/kenshoo/internal/verify"
@@ -68,6 +69,9 @@ type deps struct {
 	newRestorer func(name string) (restorer.Restorer, error)
 	provision   provisionFunc
 	getenv      func(key string) string
+	// now is the clock. A run reads it for its start, its finish and the backup's age, and tests
+	// replace it so a report's times are fixed.
+	now func() time.Time
 }
 
 func productionDeps() deps {
@@ -76,6 +80,7 @@ func productionDeps() deps {
 		newRestorer: restorer.New,
 		provision:   provisionPostgres,
 		getenv:      os.Getenv,
+		now:         time.Now,
 	}
 }
 
@@ -128,36 +133,64 @@ func exitCode(s verify.State) int {
 	}
 }
 
+// runWith runs kenshoo and returns the process exit code. The report of the run is built by
+// runReport; a later change prints it.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	code, _ := runReport(ctx, args, stdout, stderr, d)
+	return code
+}
+
+// runReport runs kenshoo and returns the exit code with the run's report. The report is nil when
+// no run took place: a flag error, --version and --validate answer a question about kenshoo,
+// not about a backup. Every other run has a report, even one that ends early. Exits 2 and 3
+// have no verdict, so they are state "error" and the reason says which.
+func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) (int, *report.Report) {
 	fs := flag.NewFlagSet("kenshoo", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "kenshoo.yaml", "path to the configuration file")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	validateOnly := fs.Bool("validate", false, "validate the configuration and exit")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage
+		return exitUsage, nil
 	}
 
 	if *showVersion {
 		fmt.Fprintln(stdout, version)
-		return exitVerified
+		return exitVerified, nil
 	}
+
+	rep := &report.Report{
+		SchemaVersion:  report.SchemaVersion,
+		KenshooVersion: version,
+		StartedAt:      report.Time(d.now()),
+		Checks:         []report.Check{}, // always a list, empty until the checks have run
+	}
+	// finish is the only way out once a run has started, so no path can forget the report.
+	finish := func(code int, state, reason string) (int, *report.Report) {
+		rep.State, rep.Reason, rep.ExitCode = state, reason, code
+		rep.FinishedAt = report.Time(d.now())
+		return code, rep
+	}
+	failed := string(verify.Error)
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
-		return exitError
+		if *validateOnly {
+			return exitError, nil
+		}
+		return finish(exitError, failed, "")
 	}
 	if *validateOnly {
 		fmt.Fprintln(stdout, "configuration is valid")
-		return exitVerified
+		return exitVerified, nil
 	}
 
 	// Fail before any network call: a missing setting should not cost a download.
 	adminDSN := d.getenv(adminDSNEnv)
 	if adminDSN == "" {
 		fmt.Fprintf(stderr, "error: set %s to the DSN of a throwaway PostgreSQL server\n", adminDSNEnv)
-		return exitUsage
+		return finish(exitUsage, failed, report.ReasonUsage)
 	}
 	wantMajor, _ := strconv.Atoi(cfg.Target.Version) // config.Validate guarantees a clean integer
 
@@ -166,7 +199,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 		ck, err := check.NewSQL(c.Name, c.SQL, c.Expect)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
-			return exitError
+			return finish(exitError, failed, "")
 		}
 		checks = append(checks, ck)
 	}
@@ -177,32 +210,36 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 	rs, err := d.newRestorer(cfg.Source.Type)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
-		return exitError
+		return finish(exitError, failed, "")
 	}
 	store, err := d.newStore(ctx, cfg.Source.Storage)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: connect to storage: %v\n", err)
-		return exitError
+		return finish(exitError, failed, "")
 	}
 
 	art, fetchErr := rs.Fetch(ctx, store, cfg.Source.Storage.Prefix, cfg.Source.Storage.Suffix)
 	if fetchErr != nil {
 		state := verify.Decide(fetchErr, nil, nil)
+		reason := ""
 		switch {
 		case state == verify.NoBackup:
 			fmt.Fprintf(stderr, "no backup found under prefix %q\n", cfg.Source.Storage.Prefix)
 		case timedOut(ctx):
 			reportTimeout(stderr, cfg.Limits.RestoreTimeout)
+			reason = endReason(ctx)
 		default:
 			fmt.Fprintf(stderr, "error: fetch backup: %v\n", fetchErr)
+			reason = endReason(ctx) // "interrupted" when a signal ended the run
 		}
-		return exitCode(state)
+		return finish(exitCode(state), string(state), reason)
 	}
 	defer func() {
 		if err := art.Remove(); err != nil {
 			fmt.Fprintf(stderr, "warning: could not remove the downloaded backup: %v\n", err)
 		}
 	}()
+	rep.Backup = backupOf(art, d.now())
 	fmt.Fprintf(stdout, "fetched backup %s\n", art.Name)
 
 	db, err := d.provision(ctx, adminDSN)
@@ -212,7 +249,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 		} else {
 			fmt.Fprintf(stderr, "error: provision database: %v\n", err)
 		}
-		return exitError
+		return finish(exitError, failed, endReason(ctx))
 	}
 	// Registered right after provisioning, so every later return drops the database, and with a
 	// context that outlives the run's: a timeout must not leave a database behind.
@@ -221,10 +258,11 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 			fmt.Fprintf(stderr, "warning: could not drop database %s, remove it by hand: %v\n", db.Name(), err)
 		}
 	}()
+	rep.Server = &report.Server{Major: db.ServerMajor()}
 
 	if got := db.ServerMajor(); got != wantMajor {
 		fmt.Fprintf(stderr, "error: the throwaway server runs PostgreSQL %d but target.version is %d: point %s at a server of that version\n", got, wantMajor, adminDSNEnv)
-		return exitError
+		return finish(exitError, failed, "")
 	}
 	fmt.Fprintf(stdout, "provisioned %s on PostgreSQL %d\n", db.Name(), db.ServerMajor())
 
@@ -235,20 +273,23 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 	restoreErr := rs.Restore(ctx, art, target)
 	if errors.Is(restoreErr, restorer.ErrNotImplemented) {
 		fmt.Fprintf(stderr, "restoring %q backups is not implemented yet\n", cfg.Source.Type)
-		return exitNotImplemented
+		return finish(exitNotImplemented, failed, report.ReasonNotImplemented)
 	}
 	if restoreErr != nil {
 		if timedOut(ctx) {
 			reportTimeout(stderr, cfg.Limits.RestoreTimeout)
-			return exitError
+			return finish(exitError, failed, report.ReasonTimeout)
 		}
 		state := verify.Decide(nil, restoreErr, nil)
+		reason := ""
 		var pe *restorer.PreflightError
 		isPreflight := errors.As(restoreErr, &pe)
 		switch {
 		case isPreflight && pe.BadBackup:
+			reason = pe.Reason
 			fmt.Fprintf(stderr, "backup could not be restored (%s): %v\n", pe.Reason, restoreErr)
 		case isPreflight:
+			reason = pe.Reason
 			fmt.Fprintf(stderr, "error: cannot restore this backup here (%s): %v\n", pe.Reason, restoreErr)
 		case state == verify.RestoreFailed:
 			fmt.Fprintf(stderr, "backup could not be restored: %v\n", restoreErr)
@@ -257,21 +298,69 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 			}
 		default:
 			fmt.Fprintf(stderr, "error: restore: %v\n", restoreErr)
+			reason = endReason(ctx) // "interrupted" when a signal stopped pg_restore
 		}
-		return exitCode(state)
+		return finish(exitCode(state), string(state), reason)
 	}
 	fmt.Fprintf(stdout, "restored backup into %s\n", db.Name())
 
 	results := check.RunAll(ctx, db, checks)
+	rep.Checks = checksOf(results)
 	for _, r := range results {
 		fmt.Fprintf(stdout, "%-5s %s: %s\n", r.Status, r.Name, r.Detail)
 	}
 	state := verify.Decide(nil, nil, results)
-	if state == verify.Error && timedOut(ctx) {
-		reportTimeout(stderr, cfg.Limits.RestoreTimeout)
+	reason := ""
+	if state == verify.Error {
+		if timedOut(ctx) {
+			reportTimeout(stderr, cfg.Limits.RestoreTimeout)
+		}
+		reason = endReason(ctx)
 	}
 	fmt.Fprintf(stdout, "verdict: %s\n", state)
-	return exitCode(state)
+	return finish(exitCode(state), string(state), reason)
+}
+
+// backupOf describes the fetched backup. Its age is measured at fetch time, so it does not grow
+// while the restore runs; it never goes below zero when the store's clock is ahead of ours.
+func backupOf(a restorer.Artifact, now time.Time) *report.Backup {
+	age := int64(now.Sub(a.LastModified).Seconds())
+	if age < 0 {
+		age = 0
+	}
+	return &report.Backup{
+		Name:         a.Name,
+		SizeBytes:    a.Size,
+		LastModified: report.Time(a.LastModified),
+		AgeSeconds:   age,
+	}
+}
+
+// checksOf copies what a report may say about each check: name, status, number, expectation.
+// Detail stays out on purpose: it can carry error text from the database.
+func checksOf(results []check.Result) []report.Check {
+	out := make([]report.Check, 0, len(results))
+	for _, r := range results {
+		out = append(out, report.Check{
+			Name:   r.Name,
+			Status: string(r.Status),
+			Value:  report.Number(r.Value),
+			Expect: r.Expect,
+		})
+	}
+	return out
+}
+
+// endReason says why the run's context ended: its deadline (timeout) or a signal (interrupted).
+// It is empty while the context is still alive.
+func endReason(ctx context.Context) string {
+	switch {
+	case timedOut(ctx):
+		return report.ReasonTimeout
+	case errors.Is(ctx.Err(), context.Canceled):
+		return report.ReasonInterrupted
+	}
+	return ""
 }
 
 func reportTimeout(w io.Writer, limit time.Duration) {

@@ -62,7 +62,7 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix str
 		return Artifact{}, fmt.Errorf("download %q: got %d bytes, expected %d", obj.Key, info.Size(), obj.Size)
 	}
 
-	return Artifact{Name: path.Base(obj.Key), Path: tmp}, nil
+	return Artifact{Name: path.Base(obj.Key), Path: tmp, Size: obj.Size, LastModified: obj.LastModified}, nil
 }
 
 // Restore loads the artifact into the database t.DSN names with pg_restore. The error says whose

@@ -160,6 +160,7 @@ func TestEndToEndWithRealPostgres(t *testing.T) {
 			}
 			d := deps{
 				newStore:    memFactory(store),
+				now:         time.Now,
 				newRestorer: restorer.New,
 				provision:   provisionPostgres,
 				getenv: func(k string) string {

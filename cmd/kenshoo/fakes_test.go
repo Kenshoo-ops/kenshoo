@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
 )
@@ -30,6 +31,7 @@ const fakeAdminDSN = "postgres://admin:hunter2@127.0.0.1:1/postgres"
 func testDeps(newStore storeFactory) deps {
 	return deps{
 		newStore:    newStore,
+		now:         time.Now,
 		newRestorer: restorer.New,
 		provision: func(context.Context, string) (database, error) {
 			return fakeDB{major: 16, scalar: "3"}, nil
