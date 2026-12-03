@@ -39,9 +39,20 @@ type Target struct {
 	DSN string
 	// ServerMajor is the PostgreSQL major version of the throwaway server. 0 means unknown.
 	ServerMajor int
+	// Extensions answers the preflight's questions about extensions on the throwaway server.
+	// Nil skips the extension check.
+	Extensions ExtensionProber
 	// Debug adds pg_restore's raw output to a failed-restore error. Off by default: the
 	// output can quote rows from the backup.
 	Debug bool
+}
+
+// ExtensionProber asks the throwaway server about one extension.
+type ExtensionProber interface {
+	// ExtensionStatus reports whether the extension is already installed in the target database,
+	// whether the server can install it, and whether installing it needs a superuser (it is
+	// available but not marked trusted).
+	ExtensionStatus(ctx context.Context, name string) (installed, available, needsSuperuser bool, err error)
 }
 
 // Restorer is implemented once per backup type: pg_dump now, WAL-G and pgBackRest later.

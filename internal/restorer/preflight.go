@@ -105,6 +105,10 @@ const (
 	ReasonDumpNewerThanServer = "dump_newer_than_server"
 	// ReasonUnreadableArchive: pg_restore could not even read the archive's table of contents.
 	ReasonUnreadableArchive = "unreadable_archive"
+	// ReasonExtensionUnavailable: the backup needs an extension the throwaway server does not have.
+	ReasonExtensionUnavailable = "extension_unavailable"
+	// ReasonExtensionNeedsSuperuser: the extension needs a superuser, and the restore role is not one.
+	ReasonExtensionNeedsSuperuser = "extension_needs_superuser"
 )
 
 // PreflightError is a problem found before pg_restore ran. BadBackup says whose fault it is:
@@ -121,6 +125,11 @@ func (e *PreflightError) Error() string { return e.Detail }
 // Is makes a bad-backup preflight error count as ErrRestoreFailed, so verify.Decide
 // treats it like a failed restore without knowing about this type.
 func (e *PreflightError) Is(target error) bool { return e.BadBackup && target == ErrRestoreFailed }
+
+// unsupportedVersionRe matches pg_restore's complaint about an archive format newer than it
+// knows. Only a plausible format version counts (major 1): garbage bytes after the PGDMP magic
+// print something like (-1.-1), and that is a corrupt file, not a newer pg_dump.
+var unsupportedVersionRe = regexp.MustCompile(`unsupported version \(1\.\d{1,2}[).]`)
 
 // listEnv is the environment for `pg_restore --list`: the same allow-list as the restore
 // but no connection variables, because --list never connects. LC_ALL=C keeps pg_restore's
@@ -157,6 +166,30 @@ func (pgDump) preflight(ctx context.Context, run listRunner, a Artifact, t Targe
 				info.DumpedByMajor, t.ServerMajor, info.DumpedByMajor),
 		}
 	}
+	if t.Extensions == nil {
+		return nil
+	}
+	for _, name := range info.Extensions {
+		installed, available, needsSuperuser, err := t.Extensions.ExtensionStatus(ctx, name)
+		if err != nil {
+			return fmt.Errorf("check extension %q on the throwaway server: %w", name, err)
+		}
+		switch {
+		case installed:
+			// Already in the target database (it came from template1): the restore's
+			// CREATE EXTENSION IF NOT EXISTS does nothing, so there is nothing to refuse.
+		case !available:
+			return &PreflightError{
+				Reason: ReasonExtensionUnavailable,
+				Detail: fmt.Sprintf("the backup needs extension %q, which the throwaway server does not have: use a server image that includes it", name),
+			}
+		case needsSuperuser:
+			return &PreflightError{
+				Reason: ReasonExtensionNeedsSuperuser,
+				Detail: fmt.Sprintf("the backup needs extension %q, which only a superuser can create and the restore role is not one: install it in the server's template1", name),
+			}
+		}
+	}
 	return nil
 }
 
@@ -170,7 +203,7 @@ func classifyList(ctx context.Context, err error, stderr string) error {
 	if !errors.As(err, &exitErr) {
 		return fmt.Errorf("run pg_restore --list: %w", err)
 	}
-	if strings.Contains(stderr, "unsupported version") {
+	if unsupportedVersionRe.MatchString(stderr) {
 		return &PreflightError{
 			Reason: ReasonDumpNewerThanServer,
 			Detail: "the backup's archive format is newer than this image's pg_restore can read: use a kenshoo image with newer PostgreSQL client tools",

@@ -56,6 +56,9 @@ type database interface {
 	Drop(ctx context.Context) error
 }
 
+// The preflight asks the real database about extensions: losing this method must not compile.
+var _ restorer.ExtensionProber = pgdb.Database{}
+
 // provisionFunc creates the throwaway database on the server adminDSN points at.
 type provisionFunc func(ctx context.Context, adminDSN string) (database, error)
 
@@ -225,7 +228,11 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 	}
 	fmt.Fprintf(stdout, "provisioned %s on PostgreSQL %d\n", db.Name(), db.ServerMajor())
 
-	restoreErr := rs.Restore(ctx, art, restorer.Target{DSN: db.DSN(), Debug: d.getenv(debugRestoreEnv) == "1"})
+	target := restorer.Target{DSN: db.DSN(), ServerMajor: db.ServerMajor(), Debug: d.getenv(debugRestoreEnv) == "1"}
+	if p, ok := db.(restorer.ExtensionProber); ok {
+		target.Extensions = p
+	}
+	restoreErr := rs.Restore(ctx, art, target)
 	if errors.Is(restoreErr, restorer.ErrNotImplemented) {
 		fmt.Fprintf(stderr, "restoring %q backups is not implemented yet\n", cfg.Source.Type)
 		return exitNotImplemented
@@ -236,12 +243,19 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 			return exitError
 		}
 		state := verify.Decide(nil, restoreErr, nil)
-		if state == verify.RestoreFailed {
+		var pe *restorer.PreflightError
+		isPreflight := errors.As(restoreErr, &pe)
+		switch {
+		case isPreflight && pe.BadBackup:
+			fmt.Fprintf(stderr, "backup could not be restored (%s): %v\n", pe.Reason, restoreErr)
+		case isPreflight:
+			fmt.Fprintf(stderr, "error: cannot restore this backup here (%s): %v\n", pe.Reason, restoreErr)
+		case state == verify.RestoreFailed:
 			fmt.Fprintf(stderr, "backup could not be restored: %v\n", restoreErr)
 			if d.getenv(debugRestoreEnv) != "1" {
 				fmt.Fprintf(stderr, "hint: set %s=1 and run again to include pg_restore's output (it can quote backup data)\n", debugRestoreEnv)
 			}
-		} else {
+		default:
 			fmt.Fprintf(stderr, "error: restore: %v\n", restoreErr)
 		}
 		return exitCode(state)
