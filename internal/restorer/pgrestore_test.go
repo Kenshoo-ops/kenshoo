@@ -140,7 +140,7 @@ func TestRestoreRunsPgRestoreWithSafeArguments(t *testing.T) {
 	if rec.calls != 1 || rec.name != "pg_restore" {
 		t.Fatalf("calls = %d, name = %q", rec.calls, rec.name)
 	}
-	for _, want := range []string{"--no-owner", "--no-acl", "--exit-on-error", "--dbname=kenshoo_verify_ab12", a.Path} {
+	for _, want := range []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=kenshoo_verify_ab12", a.Path} {
 		if !hasItem(rec.args, want) {
 			t.Errorf("args are missing %q: %v", want, rec.args)
 		}

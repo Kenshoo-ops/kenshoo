@@ -193,17 +193,11 @@ func (d Database) Drop(ctx context.Context) error {
 // PostgreSQL's text form (so a boolean is "t" or "f"). Zero rows, several rows, several
 // columns and NULL are all errors: a check cannot judge a value that is not there.
 func (d Database) QueryScalar(ctx context.Context, sql string) (string, error) {
-	conn, err := connect(ctx, d.dsn)
+	tx, done, err := d.readOnlyTx(ctx)
 	if err != nil {
-		return "", fmt.Errorf("connect to %s: %w", d.name, err)
+		return "", err
 	}
-	defer closeConn(conn)
-
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return "", fmt.Errorf("begin read-only transaction: %w", err)
-	}
-	defer rollback(tx)
+	defer done()
 
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {

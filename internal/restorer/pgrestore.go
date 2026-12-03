@@ -45,8 +45,16 @@ func (t *tailBuffer) String() string { return strings.TrimSpace(string(t.buf)) }
 // execRunner is the real commandRunner. On cancellation it asks the process to stop
 // with an interrupt, and kills it if it is still running five seconds later.
 func execRunner(ctx context.Context, name string, args, env []string) (string, error) {
+	return execStream(ctx, name, args, env, nil)
+}
+
+// listRunner is like commandRunner but also streams the command's stdout into stdout.
+type listRunner func(ctx context.Context, name string, args, env []string, stdout io.Writer) (stderrTail string, err error)
+
+func execStream(ctx context.Context, name string, args, env []string, stdout io.Writer) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = env
+	cmd.Stdout = stdout
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
 	var stderr tailBuffer
@@ -155,7 +163,9 @@ func (pgDump) restore(ctx context.Context, run commandRunner, a Artifact, t Targ
 	if err := checkArchive(a.Path); err != nil {
 		return err
 	}
-	args := []string{"--no-owner", "--no-acl", "--exit-on-error", "--dbname=" + dbname, a.Path}
+	// --no-comments: a server image that already has an extension installed owns it, so the
+	// one-off role may not COMMENT ON it. That would fail a good backup with exit 5.
+	args := []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=" + dbname, a.Path}
 	stderr, err := run(ctx, "pg_restore", args, env)
 	return classifyRestore(ctx, err, stderr, t.Debug)
 }

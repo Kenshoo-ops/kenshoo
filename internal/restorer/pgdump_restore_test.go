@@ -24,7 +24,13 @@ func fakePgRestore(t *testing.T, exit, stderr string) string {
 	// The values are written into the script, not passed as environment variables:
 	// pg_restore only inherits an allow-list of variables.
 	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+	// `pg_restore --list` (the preflight) prints the contents of list.out, if the test wrote one.
+	// PATH holds only this directory, so the script may only use shell builtins.
 	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"--list\" ]; then\n" +
+		"  if [ -f " + q(filepath.Join(dir, "list.out")) + " ]; then while IFS= read -r l; do printf '%s\\n' \"$l\"; done < " + q(filepath.Join(dir, "list.out")) + "; fi\n" +
+		"  exit 0\n" +
+		"fi\n" +
 		"printf '%s\\n' \"$@\" > " + q(filepath.Join(dir, "args")) + "\n" +
 		"printf '%s' \"$PGPASSWORD\" > " + q(filepath.Join(dir, "password")) + "\n" +
 		"printf '%s' \"$PGHOST\" > " + q(filepath.Join(dir, "host")) + "\n" +
@@ -57,7 +63,7 @@ func TestRestoreRunsPgRestoreAgainstTheTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pg_restore was not run: %v", err)
 	}
-	want := []string{"--no-owner", "--no-acl", "--exit-on-error", "--dbname=kenshoo_abc", dump}
+	want := []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=kenshoo_abc", dump}
 	if got := strings.Split(strings.TrimSpace(string(args)), "\n"); !slices.Equal(got, want) {
 		t.Errorf("pg_restore args = %q, want exactly %q (the password must never be an argument)", got, want)
 	}

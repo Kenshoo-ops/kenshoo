@@ -72,6 +72,11 @@ func (r *recDB) Drop(ctx context.Context) error {
 }
 func (r *recDB) QueryScalar(context.Context, string) (string, error) { return r.scalar, r.queryErr }
 
+// ExtensionStatus makes recDB a restorer.ExtensionProber: every extension is installed.
+func (r *recDB) ExtensionStatus(context.Context, string) (installed, available, needsSuperuser bool, err error) {
+	return true, true, false, nil
+}
+
 type harness struct {
 	fr           *fakeRestorer
 	db           *recDB

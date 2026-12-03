@@ -44,7 +44,8 @@ func requireE2E(t *testing.T) string {
 }
 
 // sourceDump creates a database with three users, dumps it with the real pg_dump and returns the archive.
-func sourceDump(t *testing.T, ctx context.Context, adminDSN string) []byte {
+// A non-empty extension is installed first, by the server's admin (a superuser), as in a real source database.
+func sourceDump(t *testing.T, ctx context.Context, adminDSN, extension string) []byte {
 	t.Helper()
 	src, err := pgdb.Provision(ctx, adminDSN)
 	if err != nil {
@@ -61,6 +62,9 @@ func sourceDump(t *testing.T, ctx context.Context, adminDSN string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if extension != "" {
+		installExtension(t, ctx, adminDSN, src.Name(), extension)
+	}
 
 	path := filepath.Join(t.TempDir(), "src.dump")
 	if out, err := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--no-owner", "--file="+path, src.DSN()).CombinedOutput(); err != nil {
@@ -71,6 +75,23 @@ func sourceDump(t *testing.T, ctx context.Context, adminDSN string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func installExtension(t *testing.T, ctx context.Context, adminDSN, database, extension string) {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Database = database
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "CREATE EXTENSION "+extension); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func serverMajorOf(t *testing.T, ctx context.Context, adminDSN string) int {
@@ -109,7 +130,8 @@ func TestEndToEndWithRealPostgres(t *testing.T) {
 
 	major := serverMajorOf(t, ctx, adminDSN)
 	requireDumpToolMatches(t, ctx, major)
-	good := sourceDump(t, ctx, adminDSN)
+	good := sourceDump(t, ctx, adminDSN, "")
+	needsSuperuser := sourceDump(t, ctx, adminDSN, "adminpack") // contrib, not trusted
 	corrupt := append([]byte("PGDMP"), bytes.Repeat([]byte{0xFF}, 128)...)
 
 	tests := []struct {
@@ -123,6 +145,8 @@ func TestEndToEndWithRealPostgres(t *testing.T) {
 		{"a good backup is verified", good, "> 0", 0, []string{"restored backup into", "users-not-empty: expected > 0", "verdict: verified"}, nil},
 		{"data that fails the check is a bad backup", good, "> 100", 6, []string{"verdict: check_failed"}, nil},
 		{"a corrupt archive is a bad backup", corrupt, "> 0", 5, nil, []string{"backup could not be restored"}},
+		// kenshoo's restore role cannot create it, so kenshoo cannot judge: exit 1 with the reason, not 5.
+		{"an extension only a superuser can create is not a bad backup", needsSuperuser, "> 0", 1, nil, []string{"(extension_needs_superuser)", `"adminpack"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
