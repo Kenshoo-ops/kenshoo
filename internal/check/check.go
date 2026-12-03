@@ -20,9 +20,15 @@ const (
 
 // Result is what one check reports.
 type Result struct {
-	Name     string
-	Status   Status
-	Detail   string
+	Name   string
+	Status Status
+	Detail string
+	// Value is the number the query returned, as the exact text the database gave, so a big count
+	// is never rounded. It is empty unless the text is a valid JSON number: a report writes it
+	// unchanged, and a query may return any column, so text must never be able to get through.
+	Value string
+	// Expect is the expectation as configured, for example "> 0".
+	Expect   string
 	Duration time.Duration
 }
 

@@ -3,7 +3,23 @@ package check
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 )
+
+// jsonNumber is the strict JSON grammar for a number. parseNumber is looser ("+5", ".5" and "007"
+// are numbers to it), and none of those can be written into a report as they are.
+var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+
+// exactNumber returns the query's text when it is a valid JSON number, otherwise "". The check
+// still judged the value; only the report leaves it out.
+func exactNumber(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if jsonNumber.MatchString(raw) {
+		return raw
+	}
+	return ""
+}
 
 type sqlCheck struct {
 	name   string
@@ -27,7 +43,7 @@ func (c sqlCheck) Name() string { return c.name }
 // returns something that is not a number, is Error: the check could not judge, and it must
 // not claim the backup is bad.
 func (c sqlCheck) Run(ctx context.Context, q Querier) Result {
-	res := Result{Name: c.name}
+	res := Result{Name: c.name, Expect: c.expect.String()}
 	raw, err := q.QueryScalar(ctx, c.sql)
 	if err != nil {
 		res.Status = Error
@@ -40,6 +56,7 @@ func (c sqlCheck) Run(ctx context.Context, q Querier) Result {
 		res.Detail = err.Error()
 		return res
 	}
+	res.Value = exactNumber(raw)
 	if c.expect.Holds(got) {
 		res.Status = Pass
 	} else {

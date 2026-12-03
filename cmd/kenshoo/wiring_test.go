@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 	"github.com/Kenshoo-ops/kenshoo/internal/verify"
@@ -26,6 +27,8 @@ type fakeRestorer struct {
 	target            restorer.Target
 	prefix, suffix    string
 	artPath           string
+	size              int64
+	modified          time.Time
 }
 
 func (f *fakeRestorer) Name() string { return "pg_dump" }
@@ -40,7 +43,7 @@ func (f *fakeRestorer) Fetch(_ context.Context, _ storage.Store, prefix, suffix 
 	if err := os.WriteFile(f.artPath, []byte("x"), 0o600); err != nil {
 		return restorer.Artifact{}, err
 	}
-	return restorer.Artifact{Name: "backup.dump", Path: f.artPath}, nil
+	return restorer.Artifact{Name: "backup.dump", Path: f.artPath, Size: f.size, LastModified: f.modified}, nil
 }
 
 func (f *fakeRestorer) Restore(ctx context.Context, _ restorer.Artifact, t restorer.Target) error {
@@ -85,6 +88,8 @@ type harness struct {
 	cfg          string
 	noAdminDSN   bool
 	debugRestore bool
+	rep          *report.Report // the report of the last run; nil when the run had none
+	now          func() time.Time
 }
 
 func newHarness(t *testing.T) *harness {
@@ -93,6 +98,7 @@ func newHarness(t *testing.T) *harness {
 		fr:  &fakeRestorer{dir: t.TempDir()},
 		db:  &recDB{major: 16, scalar: "123456789"},
 		cfg: wiringConfig,
+		now: func() time.Time { return reportT0 },
 	}
 }
 
@@ -105,6 +111,7 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 	}
 	d := deps{
 		newStore:    memFactory(storage.NewMemStore()),
+		now:         h.now,
 		newRestorer: func(string) (restorer.Restorer, error) { return h.fr, nil },
 		provision: func(context.Context, string) (database, error) {
 			h.provisions++
@@ -124,7 +131,8 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 		},
 	}
 	var out, errOut bytes.Buffer
-	code = runWith(ctx, []string{"--config", path}, &out, &errOut, d)
+	code, h.rep = runReport(ctx, []string{"--config", path}, &out, &errOut, d)
+	h.checkReportInvariants(t, code)
 	if all := out.String() + errOut.String(); strings.Contains(all, "hunter2") {
 		t.Errorf("output leaks a DSN password:\n%s", all)
 	}
@@ -426,5 +434,24 @@ func TestRunPassesTheStorageSuffixToFetch(t *testing.T) {
 		if h.fr.suffix != suffix {
 			t.Errorf("config suffix %q reached Fetch as %q", suffix, h.fr.suffix)
 		}
+	}
+}
+
+// checkReportInvariants holds for every run of every test: the report agrees with the exit code,
+// can be written, and carries no DSN.
+func (h *harness) checkReportInvariants(t *testing.T, code int) {
+	t.Helper()
+	if h.rep == nil {
+		return
+	}
+	if h.rep.ExitCode != code {
+		t.Errorf("report exit_code = %d, process exit code = %d", h.rep.ExitCode, code)
+	}
+	b, err := h.rep.JSON()
+	if err != nil {
+		t.Errorf("the report cannot be written: %v", err)
+	}
+	if strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "postgres://") {
+		t.Errorf("the report leaks a DSN:\n%s", b)
 	}
 }

@@ -76,3 +76,22 @@ func TestArtifactRemoveEmpty(t *testing.T) {
 		t.Errorf("Remove on empty artifact: %v", err)
 	}
 }
+
+func TestPgDumpFetchKeepsSizeAndUploadTime(t *testing.T) {
+	store := storage.NewMemStore()
+	uploaded := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	store.Put("app/b.dump", []byte("new data"), uploaded)
+
+	a, err := pgDump{}.Fetch(context.Background(), store, "app/", "")
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	defer a.Remove()
+
+	if a.Size != int64(len("new data")) {
+		t.Errorf("Size = %d, want %d", a.Size, len("new data"))
+	}
+	if !a.LastModified.Equal(uploaded) {
+		t.Errorf("LastModified = %v, want %v", a.LastModified, uploaded)
+	}
+}

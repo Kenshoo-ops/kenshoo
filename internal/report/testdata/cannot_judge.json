@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kenshoo_version": "v0.2.0",
+  "state": "error",
+  "reason": "extension_unavailable",
+  "exit_code": 1,
+  "started_at": "2026-12-03T10:00:00.000Z",
+  "finished_at": "2026-12-03T10:00:01.500Z",
+  "backup": {
+    "name": "app-2026-12-02.dump",
+    "size_bytes": 4096,
+    "last_modified": "2026-12-02T08:00:00.000Z",
+    "age_seconds": 93600
+  },
+  "server": {
+    "major": 16
+  },
+  "checks": []
+}

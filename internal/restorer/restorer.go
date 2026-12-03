@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
@@ -24,6 +25,10 @@ var (
 type Artifact struct {
 	Name string
 	Path string
+	// Size and LastModified come from the object store's listing. For S3 the time is when the
+	// object was uploaded, not when the dump was taken.
+	Size         int64
+	LastModified time.Time
 }
 
 // Remove deletes the downloaded file. It is safe to call on an empty Artifact.
