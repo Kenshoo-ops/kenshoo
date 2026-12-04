@@ -42,25 +42,6 @@ func databaseExists(t *testing.T, name string) bool {
 	return n != "0"
 }
 
-func TestProvisionCreatesAndDropsADatabase(t *testing.T) {
-	db := mustProvision(t)
-	if db.ServerMajor() < MinServerMajor {
-		t.Errorf("server major = %d", db.ServerMajor())
-	}
-	if !databaseExists(t, db.Name()) {
-		t.Fatal("the database was not created")
-	}
-	if err := db.Drop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if databaseExists(t, db.Name()) {
-		t.Error("the database still exists after Drop")
-	}
-	if err := db.Drop(context.Background()); err != nil {
-		t.Errorf("a second Drop should be harmless: %v", err)
-	}
-}
-
 func TestDropStillWorksAfterTheContextEnded(t *testing.T) {
 	db := mustProvision(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -70,6 +51,32 @@ func TestDropStillWorksAfterTheContextEnded(t *testing.T) {
 	}
 	if databaseExists(t, db.Name()) {
 		t.Error("the database still exists: cleanup must survive an expired deadline")
+	}
+}
+
+// Provision makes a database and its role; Drop removes both, and a second Drop is harmless.
+func TestProvisionCreatesAndDropRemovesTheDatabaseAndTheRole(t *testing.T) {
+	db := mustProvision(t)
+	if db.ServerMajor() < MinServerMajor {
+		t.Errorf("server major = %d", db.ServerMajor())
+	}
+	if !databaseExists(t, db.Name()) {
+		t.Fatal("the database was not created")
+	}
+	if !roleExists(t, db.Name()) {
+		t.Fatal("the role was not created")
+	}
+	if err := db.Drop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if databaseExists(t, db.Name()) {
+		t.Error("the database still exists after Drop")
+	}
+	if roleExists(t, db.Name()) {
+		t.Error("the role still exists after Drop")
+	}
+	if err := db.Drop(context.Background()); err != nil {
+		t.Errorf("a second Drop should be harmless: %v", err)
 	}
 }
 
@@ -113,19 +120,6 @@ func TestRestoreRoleCannotRunProgramsOrReadFiles(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "SQLSTATE 42501") {
 			t.Errorf("%s: error = %v, want permission denied (SQLSTATE 42501)", sql, err)
 		}
-	}
-}
-
-func TestDropRemovesTheRole(t *testing.T) {
-	db := mustProvision(t)
-	if !roleExists(t, db.Name()) {
-		t.Fatal("the role was not created")
-	}
-	if err := db.Drop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if roleExists(t, db.Name()) {
-		t.Error("the role still exists after Drop")
 	}
 }
 
@@ -194,6 +188,25 @@ func TestQueryScalar(t *testing.T) {
 
 	if got, _ := db.QueryScalar(ctx, "SELECT count(*) FROM users"); got != "3" {
 		t.Errorf("a rejected write changed the data: count = %q", got)
+	}
+
+	// Each query makes the server quote the string in its error message, and each fails at a
+	// different moment, so each one leaves QueryScalar through a different return.
+	const leaked = "jane@example.com"
+	for name, sql := range map[string]string{
+		"fails when the statement is prepared": "SELECT '" + leaked + "'::int",
+		"fails on the first row":               "SELECT ('" + leaked + "' || g::text)::int FROM generate_series(1, 1) g",
+		"fails on the second row":              "SELECT CASE WHEN g = 1 THEN '1' ELSE '" + leaked + "' END::int FROM generate_series(1, 2) g",
+	} {
+		t.Run("an error never leaks data: "+name, func(t *testing.T) {
+			_, err := db.QueryScalar(ctx, sql)
+			if err == nil {
+				t.Fatal("expected the query to fail")
+			}
+			if got, want := err.Error(), "SQLSTATE 22P02"; got != want {
+				t.Errorf("error = %q, want exactly %q", got, want)
+			}
+		})
 	}
 }
 
