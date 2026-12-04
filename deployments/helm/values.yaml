@@ -2,7 +2,7 @@
 # Kyverno verifies. Update it when a new image is published.
 image:
   repository: ghcr.io/kenshoo-ops/kenshoo
-  digest: sha256:c5937832670c4db0668432bfeeed240d49e7e2e3d6c942a2fb7fd9787b99eb1a
+  digest: sha256:d8174a57a488087ec29114e21d3a39130fc55c770364b47ce4fafef54b98ae9a
 
 schedule: "17 3 * * *"
 timeZone: "Etc/UTC"
