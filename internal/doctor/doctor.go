@@ -85,8 +85,7 @@ type Probes struct {
 	TempDir func() string
 	// FreeSpace returns the bytes available to this process in dir, or ErrUnsupported.
 	FreeSpace func(dir string) (uint64, error)
-	// Now is the clock.
-	Now func() time.Time
+	Now       func() time.Time
 }
 
 // Input is what a run of the checks starts from.
@@ -356,7 +355,6 @@ func (r *runner) disk() {
 	}
 }
 
-// bucketFailed reports whether the bucket check ended in a fail.
 func (r *runner) bucketFailed() bool {
 	for _, res := range r.results {
 		if res.Name == CheckBucket {

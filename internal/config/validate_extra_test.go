@@ -78,7 +78,6 @@ func TestValidateRejectsWrongStorageType(t *testing.T) {
 	}
 }
 
-// withSource adds lines to the source section of validYAML.
 func withSource(extra string) string {
 	return strings.Replace(validYAML, "  type: pg_dump\n", "  type: pg_dump\n"+extra, 1)
 }
@@ -212,7 +211,6 @@ func TestTwoBuiltinsWithDifferentNamesAndIgnoreListsLoad(t *testing.T) {
 	}
 }
 
-// withResults adds a results block to validYAML.
 func withResults(block string) string { return validYAML + "results:\n" + block }
 
 const goodResults = "  storage:\n    type: s3\n    bucket: kenshoo-results\n    region: af-casablanca-1\n    prefix: runs/\n"

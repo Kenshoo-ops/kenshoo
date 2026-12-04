@@ -151,7 +151,6 @@ func classifyRestore(ctx context.Context, err error, stderr string, debug bool) 
 	return fmt.Errorf("run pg_restore: %w", err)
 }
 
-// restore loads the archive into the database the DSN names, starting pg_restore through run.
 func (pgDump) restore(ctx context.Context, run commandRunner, a Artifact, t Target) error {
 	if a.Path == "" {
 		return errors.New("pg_restore: artifact has no file")
