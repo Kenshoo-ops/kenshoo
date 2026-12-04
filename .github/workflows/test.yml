@@ -45,6 +45,12 @@ jobs:
         run: |
           out=$(go run golang.org/x/tools/cmd/goimports@v0.53.0 -local github.com/Kenshoo-ops/kenshoo -l .)
           test -z "$out" || { echo "imports not grouped (goimports -local):"; echo "$out"; exit 1; }
+      - name: Lint shell scripts and workflows
+        # actionlint also runs shellcheck on every run: block; shellcheck comes with the runner image.
+        run: |
+          shellcheck --version
+          shellcheck deployments/helm/test.sh
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
       - name: Vet
         run: go vet ./...
       - name: Test
