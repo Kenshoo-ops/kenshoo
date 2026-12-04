@@ -52,6 +52,12 @@ checks:
     expect: "< 26h"
   - builtin: no_empty_tables   # a check kenshoo ships, instead of sql and expect
     ignore: [audit_log]        # optional: tables that are meant to be empty
+results:                        # optional: keep a report of every run (see below)
+  storage:
+    type: s3
+    bucket: kenshoo-results     # not the backup bucket, or at least not under the backup prefix
+    region: <region>
+    prefix: runs/
 limits:
   restore_timeout: 15m
 ```
@@ -139,6 +145,36 @@ Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
+### Keeping a report of every run: the results store
+
+One run says nothing about trends. With a `results.storage` block, kenshoo writes the report of every run to that store as `<prefix><start time>-<id>.json`, for example `runs/2026-12-03T10:00:00.000Z-3fa9c2d1.json`, and `kenshoo history` reads them back. The report is the same JSON as `--report`. It is optional and off until you add the block.
+
+- **Its own location and its own credentials.** The backup credentials only need to read. The results store takes `KENSHOO_RESULTS_ACCESS_KEY_ID` and `KENSHOO_RESULTS_SECRET_ACCESS_KEY`, never the `AWS_*` variables, so the two can never be mixed up and neither key can do the other's job. A key that may only write is enough for runs.
+- **Never next to the backups.** The configuration is rejected if the results location is the backup bucket and prefix, or inside it, or contains it. Use another bucket, or a prefix on its own. kenshoo compares the bucket name and the endpoint as you wrote them: it cannot know that two names reach the same bucket.
+- **A report that cannot be written is a warning.** It never changes the verdict or the exit code. A missing credential is different: that is a setup mistake, so a run with `results` configured and a credential unset stops with exit 2 before doing anything, rather than verify backups every night and keep no history.
+- **Every run leaves a report:** a verified one, a failed one, a run that timed out, a run that could not start because `KENSHOO_ADMIN_DSN` was missing. A verifier that stopped working should show up in the history. The write has its own 20 second limit, so a hung results store cannot hang a run.
+- **Nothing overwrites a report.** The random id in the name is there so that two runs that start in the same millisecond keep both.
+- **Reports are not cleaned up.** Add a lifecycle rule to the bucket if you want old ones to expire.
+
+```sh
+kenshoo history --config kenshoo.yaml              # the 10 most recent runs, newest first
+kenshoo history --config kenshoo.yaml --last 30    # up to 100
+kenshoo history --config kenshoo.yaml --format json
+```
+
+The text output has one line per run: when it started, its state, the exit code, the age of the backup it judged, and the restore time. With `--format json`, stdout is one document and nothing else:
+
+```json
+{
+  "kind": "history",
+  "schema_version": 1,
+  "kenshoo_version": "v0.2.0",
+  "reports": [ { "schema_version": 1, "state": "verified", "...": "the stored report, as it was written" } ]
+}
+```
+
+`history` reads, so its credentials must be allowed to list and read the results store; write-only credentials are enough for runs but not for history. It never writes and never touches the backups. Exit **0** when it read the store (also when there are no reports yet), **1** when it could not, **2** for bad usage, including a missing results block or credential. Objects under the prefix that are not reports (or are larger than 1 MiB) are skipped with a warning. Nothing from a report is printed as text apart from its state, and only if it is one of kenshoo's states, because the bucket is not trusted to put text on your terminal.
+
 ### Built-in checks
 
 A check can be `builtin: <name>` instead of `sql` and `expect`. It is named after itself unless you give it a `name`. It runs against the restored database like any other check, in the same read-only transaction, and shows in the report with its own `value`.
@@ -186,7 +222,7 @@ kenshoo restores into a database it creates itself on a throwaway PostgreSQL ser
 | 5 | The backup could not be restored: the backup is bad |
 | 6 | Restored, but a check failed (a data check, or `backup-age` or `backup-size`): the backup is bad |
 
-[`kenshoo doctor`](#checking-your-setup-kenshoo-doctor) uses only 0 (no check failed), 1 (a check failed) and 2 (bad usage).
+[`kenshoo doctor`](#checking-your-setup-kenshoo-doctor) uses only 0 (no check failed), 1 (a check failed) and 2 (bad usage). [`kenshoo history`](#keeping-a-report-of-every-run-the-results-store) uses 0 (read), 1 (could not read) and 2 (bad usage).
 
 ### Machine-readable output
 
@@ -251,6 +287,7 @@ It is read-only. It never downloads or restores a backup and never creates a dat
 | `pg_restore` | it is on `PATH`, and its major version equals the server's |
 | `bucket` | the prefix (with the suffix applied) can be listed; reports the object count and the newest object's name, size and age. No objects is a `warn`: the setup works, there is just nothing to verify yet |
 | `disk` | the temp directory has at least 1.2 times the newest backup's size free |
+| `results` | only when `results.storage` is configured: both results credentials are set (`fail` if not) and the store can be listed. A store that cannot be listed is a `warn`, because write-only credentials cannot list; doctor never writes. Without a results block it is a `skip` |
 
 Exit **0** if no check failed (a `warn` does not fail a run), **1** if one did, **2** for bad usage.
 
@@ -269,7 +306,7 @@ With `--format json`, stdout carries only the document and nothing else. It is n
 }
 ```
 
-The check names are `config`, `admin_db`, `server_version`, `pg_restore`, `bucket` and `disk`. Readers should ignore fields and statuses they do not know. Results hold fixed sentences, never text returned by the database or the object store, because that text can carry hostnames or credentials.
+The check names are `config`, `admin_db`, `server_version`, `pg_restore`, `bucket`, `disk` and `results`. Readers should ignore fields and statuses they do not know. Results hold fixed sentences, never text returned by the database or the object store, because that text can carry hostnames or credentials.
 
 **What a clean doctor does not prove.**
 

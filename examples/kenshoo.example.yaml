@@ -24,5 +24,14 @@ checks:
   # A check kenshoo ships: fails if a table has no rows. Name the tables that may be empty.
   - builtin: no_empty_tables
     ignore: [audit_log]
+# Optional: keep a report of every run, in a different bucket (or prefix) with its own credentials
+# (KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY). Read them with `kenshoo history`.
+# results:
+#   storage:
+#     type: s3
+#     endpoint: https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
+#     region: "<region-identifier>"
+#     bucket: db-backup-results
+#     prefix: runs/
 limits:
   restore_timeout: 15m
