@@ -21,7 +21,6 @@ const (
 	resultsSecretEnv = "KENSHOO_RESULTS_SECRET_ACCESS_KEY"
 )
 
-// resultsFactory builds the store reports are written to and read from.
 type resultsFactory func(ctx context.Context, s config.Storage, accessKeyID, secretAccessKey string) (storage.ResultsStore, error)
 
 func newS3Results(ctx context.Context, s config.Storage, accessKeyID, secretAccessKey string) (storage.ResultsStore, error) {
@@ -65,7 +64,6 @@ func resultsKey(prefix string, started time.Time, id string) string {
 	return prefix + started.UTC().Format(reportTimeLayout) + "-" + id + ".json"
 }
 
-// randomID returns 8 hex characters from the system's random source.
 func randomID() string {
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
-// history runs `kenshoo history` with the harness's fakes.
 func (h *harness) history(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "kenshoo.yaml")
@@ -30,7 +29,6 @@ func (h *harness) history(t *testing.T, args ...string) (code int, stdout, stder
 	return code, out.String(), errOut.String()
 }
 
-// stored puts a report into the results bucket, uploaded at the given time.
 func (h *harness) stored(name string, uploaded time.Time, body string) {
 	h.res.Put("runs/"+name+".json", []byte(body), uploaded)
 }
@@ -262,7 +260,6 @@ func TestHistoryOnlyReadsJSONObjects(t *testing.T) {
 	}
 }
 
-// downloadSpy records which objects history asked to read.
 type downloadSpy struct {
 	storage.ResultsStore
 	keys []string

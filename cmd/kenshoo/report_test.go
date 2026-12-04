@@ -21,7 +21,6 @@ var (
 	reportUploaded = reportT0.Add(-26 * time.Hour)
 )
 
-// reportHarness is a harness whose fake restorer returns a backup of known size and age.
 func reportHarness(t *testing.T) *harness {
 	return newHarness(t) // its backup is 4096 bytes, uploaded at reportUploaded
 }
