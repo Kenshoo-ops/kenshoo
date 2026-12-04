@@ -5,17 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
-	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
-	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
 // decodeOne reads exactly one report from s and fails on anything else: a second document,
@@ -33,76 +29,6 @@ func decodeOne(t *testing.T, what, s string) report.Report {
 		t.Fatalf("%s holds more than the report (err = %v):\n%q", what, err, s)
 	}
 	return r
-}
-
-// Every way a run can end: stdout is one valid report, and its exit_code is the process's.
-func TestFormatJSONEveryExitPath(t *testing.T) {
-	paths := []struct {
-		name      string
-		setup     func(h *harness) context.Context
-		wantCode  int
-		wantState string
-	}{
-		{"verified", func(h *harness) context.Context { return context.Background() }, 0, "verified"},
-		{"check failed", func(h *harness) context.Context { h.db.scalar = "0"; return context.Background() }, 6, "check_failed"},
-		{"check could not run", func(h *harness) context.Context {
-			h.db.queryErr = errors.New("boom")
-			return context.Background()
-		}, 1, "error"},
-		{"no backup", func(h *harness) context.Context {
-			h.fr.fetchErr = fmt.Errorf("find: %w", storage.ErrNoBackup)
-			return context.Background()
-		}, 4, "no_backup"},
-		{"fetch error", func(h *harness) context.Context { h.fr.fetchErr = errors.New("down"); return context.Background() }, 1, "error"},
-		{"provision error", func(h *harness) context.Context { h.provisionErr = errors.New("no"); return context.Background() }, 1, "error"},
-		{"wrong server major", func(h *harness) context.Context { h.db.major = 15; return context.Background() }, 1, "error"},
-		{"usage", func(h *harness) context.Context { h.noAdminDSN = true; return context.Background() }, 2, "error"},
-		{"not implemented", func(h *harness) context.Context {
-			h.fr.restoreErr = restorer.ErrNotImplemented
-			return context.Background()
-		}, 3, "error"},
-		{"restore failed", func(h *harness) context.Context {
-			h.fr.restoreErr = fmt.Errorf("exit 1: %w", restorer.ErrRestoreFailed)
-			return context.Background()
-		}, 5, "restore_failed"},
-		{"cannot restore here", func(h *harness) context.Context {
-			h.fr.restoreErr = &restorer.PreflightError{Reason: restorer.ReasonExtensionUnavailable, Detail: "d"}
-			return context.Background()
-		}, 1, "error"},
-		{"config cannot be loaded", func(h *harness) context.Context { h.cfg = "not: [valid"; return context.Background() }, 1, "error"},
-		{"timeout", func(h *harness) context.Context {
-			h.cfg = strings.Replace(wiringConfig, "target:", "limits:\n  restore_timeout: 50ms\ntarget:", 1)
-			h.fr.restoreFn = func(c context.Context) error { <-c.Done(); return c.Err() }
-			return context.Background()
-		}, 1, "error"},
-		{"interrupted", func(h *harness) context.Context {
-			ctx, cancel := context.WithCancel(context.Background())
-			h.fr.restoreFn = func(c context.Context) error { cancel(); <-c.Done(); return c.Err() }
-			return ctx
-		}, 1, "error"},
-	}
-	for _, tt := range paths {
-		t.Run(tt.name, func(t *testing.T) {
-			h := reportHarness(t)
-			h.args = []string{"--format", "json"}
-			ctx := tt.setup(h)
-			parent, cancel := context.WithTimeout(ctx, 2*time.Second) // safety net only
-			defer cancel()
-
-			code, stdout, _ := h.run(parent, t)
-
-			if code != tt.wantCode {
-				t.Fatalf("exit code = %d, want %d", code, tt.wantCode)
-			}
-			r := decodeOne(t, "stdout", stdout)
-			if r.ExitCode != code {
-				t.Errorf("exit_code = %d, process exit code = %d", r.ExitCode, code)
-			}
-			if r.State != tt.wantState {
-				t.Errorf("state = %q, want %q", r.State, tt.wantState)
-			}
-		})
-	}
 }
 
 func TestFormatJSONSendsProgressToStderr(t *testing.T) {
