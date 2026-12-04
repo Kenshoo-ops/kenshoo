@@ -81,8 +81,9 @@ type ExtensionProber interface {
 type Restorer interface {
 	// Name is a stable identifier such as "pg_dump".
 	Name() string
-	// Fetch finds and downloads the newest suitable backup.
-	Fetch(ctx context.Context, store storage.Store, prefix, suffix string) (Artifact, error)
+	// Fetch downloads obj, the backup the caller chose from a listing. It downloads exactly that
+	// object and never searches the store for a newer one: what was judged is what is restored.
+	Fetch(ctx context.Context, store storage.Store, obj storage.Object) (Artifact, error)
 	// Restore loads the artifact into the target database.
 	Restore(ctx context.Context, a Artifact, t Target) error
 }

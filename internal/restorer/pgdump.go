@@ -14,22 +14,18 @@ func init() {
 	Register("pg_dump", func() Restorer { return pgDump{} })
 }
 
-// pgDump restores custom-format pg_dump files: Fetch downloads the newest one, Restore runs pg_restore.
+// pgDump restores custom-format pg_dump files: Fetch downloads the one it is given, Restore runs pg_restore.
 type pgDump struct{}
 
 func (pgDump) Name() string { return "pg_dump" }
 
-// Fetch downloads the newest backup under prefix into a temporary file. The caller must
+// Fetch downloads obj, the backup the caller chose, into a temporary file. The caller must
 // remove the file with Artifact.Remove when it is done.
 //
-// If the store holds no backup, the returned error wraps storage.ErrNoBackup, so the
-// caller can report "no_backup" instead of a generic failure.
-func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix string) (Artifact, error) {
-	obj, err := store.Latest(ctx, prefix, suffix)
-	if err != nil {
-		return Artifact{}, fmt.Errorf("find latest backup: %w", err)
-	}
-
+// Fetch never looks for a backup itself. The caller lists the bucket once, judges the newest
+// object, and hands that same object over, so the file it judged is the file that gets restored
+// even when a newer backup is uploaded while the run is going.
+func (pgDump) Fetch(ctx context.Context, store storage.Store, obj storage.Object) (Artifact, error) {
 	f, err := os.CreateTemp("", "kenshoo-*.dump")
 	if err != nil {
 		return Artifact{}, fmt.Errorf("create temp file: %w", err)
