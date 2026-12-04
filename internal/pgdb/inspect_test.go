@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -46,8 +48,14 @@ func roleDSN(t *testing.T, attrs string) string {
 	return dsn
 }
 
-// catalogShape is how many databases and roles the server holds. A doctor run must leave it as
+// catalogShape lists the databases and roles on the server by name. A doctor run must leave it as
 // it found it.
+//
+// `go test ./...` runs packages in parallel against one server, and the other packages' tests
+// create and drop throwaway objects named like Provision's (namePrefix). Those come and go while
+// a test here runs, so they are not part of the shape; counting them made this test fail now and
+// then (17 roles before, 18 after, with nothing of ours in between). Every other object on the
+// server is listed by name, so a write that Inspect should not make still shows.
 func catalogShape(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -56,12 +64,52 @@ func catalogShape(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer closeConn(conn)
-	var n string
-	q := "SELECT (SELECT count(*) FROM pg_database) || '/' || (SELECT count(*) FROM pg_roles)"
-	if err := conn.QueryRow(ctx, q).Scan(&n); err != nil {
+	var shape string
+	q := fmt.Sprintf(`SELECT coalesce(string_agg(kind || ':' || name, ', ' ORDER BY kind, name), '') FROM (
+		SELECT 'db' AS kind, datname::text AS name FROM pg_database
+		UNION ALL SELECT 'role', rolname::text FROM pg_roles) s
+		WHERE left(name, %d) <> '%s'`, len(namePrefix), namePrefix)
+	if err := conn.QueryRow(ctx, q).Scan(&shape); err != nil {
 		t.Fatal(err)
 	}
-	return n
+	return shape
+}
+
+// The shape must list what Inspect could wrongly create (a role of any ordinary name) and leave
+// out Provision-style names, which other packages' tests create and drop at any moment. Without
+// this, a filter written the wrong way round would make the snapshot tests blind.
+func TestCatalogShapeListsOrdinaryNamesAndIgnoresProvisionNames(t *testing.T) {
+	ctx := context.Background()
+	const ours, theirs = "kenshoo_shape_probe", namePrefix + "shape_probe"
+	admin, err := connect(ctx, adminDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConn(admin)
+	for _, name := range []string{ours, theirs} {
+		if _, err := admin.Exec(ctx, "CREATE ROLE "+name); err != nil {
+			t.Fatal(err)
+		}
+		// A connection of its own: the one above is closed when the test function returns, which
+		// is before the cleanups run.
+		t.Cleanup(func() {
+			c, err := connect(context.Background(), adminDSN(t))
+			if err != nil {
+				return
+			}
+			defer closeConn(c)
+			_, _ = c.Exec(context.Background(), "DROP ROLE IF EXISTS "+name)
+		})
+	}
+	shape := catalogShape(t)
+	for _, want := range []string{"db:postgres", "role:" + ours} {
+		if !strings.Contains(shape, want) {
+			t.Errorf("the shape should list %q, got: %s", want, shape)
+		}
+	}
+	if strings.Contains(shape, theirs) {
+		t.Errorf("the shape must not list a %s object, got: %s", namePrefix, shape)
+	}
 }
 
 // inspectLeavingNoTrace calls Inspect and fails the test if the server's databases or roles
@@ -72,7 +120,7 @@ func inspectLeavingNoTrace(t *testing.T, dsn string) (AdminInfo, error) {
 	before := catalogShape(t)
 	info, err := Inspect(context.Background(), dsn)
 	if after := catalogShape(t); after != before {
-		t.Errorf("databases/roles went from %s to %s: Inspect must be read-only", before, after)
+		t.Errorf("databases and roles changed during Inspect, which must be read-only:\nbefore: %s\nafter:  %s", before, after)
 	}
 	return info, err
 }
