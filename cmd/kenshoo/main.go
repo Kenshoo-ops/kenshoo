@@ -16,6 +16,7 @@ import (
 
 	"github.com/Kenshoo-ops/kenshoo/internal/check"
 	"github.com/Kenshoo-ops/kenshoo/internal/config"
+	"github.com/Kenshoo-ops/kenshoo/internal/doctor"
 	"github.com/Kenshoo-ops/kenshoo/internal/pgdb"
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
@@ -72,6 +73,9 @@ type deps struct {
 	// now is the clock. A run reads it for its start, its finish and the backup's age, and tests
 	// replace it so a report's times are fixed.
 	now func() time.Time
+	// doctor holds what `kenshoo doctor` reads from the machine. Its NewStore and Now are not
+	// used: the doctor takes newStore and now from this struct, like a run does.
+	doctor doctor.Probes
 }
 
 func productionDeps() deps {
@@ -81,6 +85,7 @@ func productionDeps() deps {
 		provision:   provisionPostgres,
 		getenv:      os.Getenv,
 		now:         time.Now,
+		doctor:      productionDoctorProbes(),
 	}
 }
 
@@ -136,6 +141,10 @@ func exitCode(s verify.State) int {
 // runWith runs kenshoo and returns the process exit code. The report of the run is built by
 // runReport; a later change prints it.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
+	// The one subcommand. It must come first: a flag-style run never reads a word after its flags.
+	if len(args) > 0 && args[0] == "doctor" {
+		return runDoctor(ctx, args[1:], stdout, stderr, d)
+	}
 	code, _ := runReport(ctx, args, stdout, stderr, d)
 	return code
 }
@@ -157,6 +166,12 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	}
 	if *format != formatText && *format != formatJSON {
 		fmt.Fprintf(stderr, "error: --format must be %s or %s, not %q\n", formatText, formatJSON, *format)
+		return exitUsage, nil
+	}
+	// A word after the flags used to be ignored, so `kenshoo --config k.yaml doctor` would have
+	// started a full run. Now that `doctor` exists, a stray word is an error, never a silent run.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: unexpected argument %q (the subcommand goes first: kenshoo doctor --config kenshoo.yaml)\n", fs.Arg(0))
 		return exitUsage, nil
 	}
 	// In JSON mode stdout is for the report alone, so a program can pipe it straight into a parser.
