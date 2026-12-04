@@ -54,28 +54,6 @@ func (m *MemStore) SetReportedSize(key string, size int64) {
 	m.objects[key] = o
 }
 
-// Latest returns the newest object whose key starts with prefix and ends with suffix
-// (any key if suffix is empty), or ErrNoBackup.
-func (m *MemStore) Latest(ctx context.Context, prefix, suffix string) (Object, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	var best Object
-	found := false
-	for _, o := range m.objects {
-		if !strings.HasPrefix(o.obj.Key, prefix) || !strings.HasSuffix(o.obj.Key, suffix) {
-			continue
-		}
-		if !found || isNewer(o.obj, best) {
-			best, found = o.obj, true
-		}
-	}
-	if !found {
-		return Object{}, ErrNoBackup
-	}
-	return best, nil
-}
-
 // Recent summarizes the objects whose key starts with prefix and ends with suffix.
 func (m *MemStore) Recent(ctx context.Context, prefix, suffix string, n int) (Listing, error) {
 	m.mu.Lock()

@@ -82,41 +82,9 @@ func NewS3Store(ctx context.Context, opts S3Options) (*S3Store, error) {
 	return &S3Store{client: client, bucket: opts.Bucket}, nil
 }
 
-// Latest returns the newest object under prefix, or ErrNoBackup.
-// It walks every page of the listing, because S3 returns at most 1000 keys per page.
-// Keys ending in "/" are folder placeholders created by consoles, not backups, so they are skipped.
-func (s *S3Store) Latest(ctx context.Context, prefix, suffix string) (Object, error) {
-	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
-		Bucket: aws.String(s.bucket),
-		Prefix: aws.String(prefix),
-	})
-
-	var best Object
-	found := false
-	for pages.HasMorePages() {
-		page, err := pages.NextPage(ctx)
-		if err != nil {
-			return Object{}, fmt.Errorf("list objects under %q: %w", prefix, err)
-		}
-		for _, o := range page.Contents {
-			if o.Key == nil || o.LastModified == nil || strings.HasSuffix(*o.Key, "/") || !strings.HasSuffix(*o.Key, suffix) {
-				continue
-			}
-			cand := Object{Key: *o.Key, Size: aws.ToInt64(o.Size), LastModified: *o.LastModified}
-			if !found || isNewer(cand, best) {
-				best = cand
-				found = true
-			}
-		}
-	}
-	if !found {
-		return Object{}, ErrNoBackup
-	}
-	return best, nil
-}
-
-// Recent walks every page of the listing like Latest does, skipping the same folder
-// placeholders, and keeps the count and the n newest matching objects.
+// Recent walks every page of the listing, because S3 returns at most 1000 keys per page. Keys
+// ending in "/" are folder placeholders created by consoles, not backups, so they are skipped.
+// It keeps the count and the n newest matching objects.
 func (s *S3Store) Recent(ctx context.Context, prefix, suffix string, n int) (Listing, error) {
 	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(s.bucket),
