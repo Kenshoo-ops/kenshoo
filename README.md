@@ -50,6 +50,8 @@ checks:
   - name: backup-freshness
     sql: "SELECT extract(epoch FROM now() - max(created_at)) FROM transactions"
     expect: "< 26h"
+  - builtin: no_empty_tables   # a check kenshoo ships, instead of sql and expect
+    ignore: [audit_log]        # optional: tables that are meant to be empty
 limits:
   restore_timeout: 15m
 ```
@@ -136,6 +138,19 @@ Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+### Built-in checks
+
+A check can be `builtin: <name>` instead of `sql` and `expect`. It is named after itself unless you give it a `name`. It runs against the restored database like any other check, in the same read-only transaction, and shows in the report with its own `value`.
+
+`no_empty_tables` fails when a user table has no rows. `value` is the number of empty tables and `expect` is `= 0`. The output says only that number: table names are never printed, in the report or anywhere else, because a table name can be sensitive.
+
+- `ignore` lists the tables that are meant to be empty, as `table` or `schema.table`. A bare name matches that table in every schema. Entries are plain identifiers (letters, digits, `_`, `$`) and case matters: `Sessions` is not `sessions`. A table whose name needs quotes cannot be ignored by name.
+- It counts ordinary tables and partitioned tables. A partition is not counted on its own, because an empty future partition is normal; its parent covers it.
+- Not counted: system schemas, tables that belong to an extension (PostGIS keeps an empty `spatial_ref_sys`), views, and tables with `FORCE ROW LEVEL SECURITY`: the role that runs the checks may see no rows in such a table even when it has some, so kenshoo cannot judge it.
+- A table that was restored but whose rows were lost is exactly what this catches, and so is a table the application never filled. Put the second kind under `ignore`.
+
+There is no built-in check for invalid indexes: `pg_dump` does not write an invalid index into a backup, so after a restore from a pg_dump backup it could never fail.
 
 ### Checks on the backup itself
 

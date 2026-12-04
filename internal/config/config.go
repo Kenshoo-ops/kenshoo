@@ -58,6 +58,10 @@ type Check struct {
 	Name   string `yaml:"name"`
 	SQL    string `yaml:"sql"`
 	Expect string `yaml:"expect"`
+	// Builtin names a check kenshoo ships, used instead of sql and expect.
+	Builtin string `yaml:"builtin"`
+	// Ignore lists tables a built-in check leaves out: table or schema.table.
+	Ignore []string `yaml:"ignore"`
 }
 
 // Limits bounds a run.
@@ -133,7 +137,11 @@ func (c *Config) Validate() error {
 	}
 
 	seen := make(map[string]bool)
-	for i, ch := range c.Checks {
+	for i := range c.Checks {
+		ch := &c.Checks[i]
+		if ch.Name == "" && ch.Builtin != "" {
+			ch.Name = ch.Builtin // a built-in check is named after itself unless told otherwise
+		}
 		switch {
 		case ch.Name == "":
 			add("checks[%d].name is required", i)
@@ -144,8 +152,20 @@ func (c *Config) Validate() error {
 		default:
 			seen[ch.Name] = true
 		}
+		if ch.Builtin != "" {
+			if ch.SQL != "" || ch.Expect != "" {
+				add("checks[%d] %q: a builtin check takes no sql or expect, its expectation is fixed", i, ch.Name)
+			}
+			if err := check.ValidateBuiltin(ch.Builtin, ch.Ignore); err != nil {
+				add("checks[%d] %q: %v", i, ch.Name, err)
+			}
+			continue
+		}
+		if len(ch.Ignore) > 0 {
+			add("checks[%d] %q: ignore only applies to a builtin check", i, ch.Name)
+		}
 		if ch.SQL == "" {
-			add("checks[%d].sql is required", i)
+			add("checks[%d].sql is required (or set builtin)", i)
 		}
 		if ch.Expect == "" {
 			add("checks[%d] %q: expect is required", i, ch.Name)
