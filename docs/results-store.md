@@ -21,7 +21,7 @@ The text output has one line per run: when it started, its state, the exit code,
 {
   "kind": "history",
   "schema_version": 1,
-  "kenshoo_version": "0.2.0",
+  "kenshoo_version": "0.2.1",
   "reports": [ { "schema_version": 1, "state": "verified", "...": "the stored report, as it was written" } ]
 }
 ```

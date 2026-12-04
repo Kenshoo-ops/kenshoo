@@ -30,7 +30,7 @@ Every run builds one report. By default it only exists inside kenshoo and the ou
 ```json
 {
   "schema_version": 1,
-  "kenshoo_version": "0.2.0",
+  "kenshoo_version": "0.2.1",
   "state": "verified",
   "exit_code": 0,
   "started_at": "2026-12-03T10:00:00.000Z",
