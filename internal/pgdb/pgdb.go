@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-
-	"github.com/Kenshoo-ops/kenshoo/internal/dsnquery"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Kenshoo-ops/kenshoo/internal/check"
+	"github.com/Kenshoo-ops/kenshoo/internal/dsnquery"
 )
 
 // MinServerMajor is the oldest PostgreSQL major version supported as the throwaway server:

@@ -40,6 +40,11 @@ jobs:
           pg_dump --version
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
+      - name: Check import grouping
+        # The assignment fails the step if goimports itself cannot run, instead of an empty pass.
+        run: |
+          out=$(go run golang.org/x/tools/cmd/goimports@v0.53.0 -local github.com/Kenshoo-ops/kenshoo -l .)
+          test -z "$out" || { echo "imports not grouped (goimports -local):"; echo "$out"; exit 1; }
       - name: Vet
         run: go vet ./...
       - name: Test

@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-
-	"github.com/Kenshoo-ops/kenshoo/internal/dsnquery"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Kenshoo-ops/kenshoo/internal/dsnquery"
 )
 
 // archiveMagic is how every custom-format pg_dump archive starts.
