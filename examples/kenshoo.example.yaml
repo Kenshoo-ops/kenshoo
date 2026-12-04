@@ -8,6 +8,9 @@ source:
     region: "<region-identifier>"
     bucket: db-backups
     prefix: my-app/
+  # Optional checks on the backup itself, from the bucket listing (no restore needed):
+  # max_age: 26h          # fail if the newest backup is older than this
+  # min_size_ratio: 0.8   # fail if it is under 80% of the backup before it
 target:
   engine: postgres
   version: "16"

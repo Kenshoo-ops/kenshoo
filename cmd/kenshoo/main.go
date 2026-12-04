@@ -254,8 +254,11 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return finish(exitError, failed, "")
 	}
 
+	// The bucket is listed once. The newest object is what the backup-level checks judge and
+	// also what is downloaded, so a backup uploaded while the run is going cannot make the run
+	// judge one file and restore another.
 	steps.begin(report.StepFetch)
-	art, fetchErr := rs.Fetch(ctx, store, cfg.Source.Storage.Prefix, cfg.Source.Storage.Suffix)
+	listing, art, fetchErr := fetchNewest(ctx, rs, store, cfg.Source.Storage)
 	steps.end()
 	if fetchErr != nil {
 		state := verify.Decide(fetchErr, nil, nil)
@@ -267,7 +270,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 			reportTimeout(stderr, cfg.Limits.RestoreTimeout)
 			reason = endReason(ctx)
 		default:
-			fmt.Fprintf(stderr, "error: fetch backup: %v\n", fetchErr)
+			fmt.Fprintf(stderr, "error: %v\n", fetchErr)
 			reason = endReason(ctx) // "interrupted" when a signal ended the run
 		}
 		return finish(exitCode(state), string(state), reason)
@@ -277,7 +280,10 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 			fmt.Fprintf(stderr, "warning: could not remove the downloaded backup: %v\n", err)
 		}
 	}()
-	rep.Backup = backupOf(art, d.now())
+	// One clock reading serves the backup-age check and the report's backup age, so they agree.
+	fetchedAt := d.now()
+	rep.Backup = backupOf(art, fetchedAt)
+	backupChecks := backupLevelChecks(cfg.Source, listing, fetchedAt)
 	fmt.Fprintf(progress, "fetched backup %s\n", art.Name)
 
 	steps.begin(report.StepProvision)
@@ -362,7 +368,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	}
 
 	steps.begin(report.StepChecks)
-	results := check.RunAll(ctx, db, checks, d.now)
+	results := append(backupChecks, check.RunAll(ctx, db, checks, d.now)...)
 	steps.end()
 	rep.Checks = checksOf(results)
 	for _, r := range results {
@@ -378,6 +384,42 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	}
 	fmt.Fprintf(progress, "verdict: %s\n", state)
 	return finish(exitCode(state), string(state), reason)
+}
+
+// fetchNewest lists the bucket once and downloads the newest backup from that listing. It returns
+// the listing too, because the backup-level checks judge the objects it names. Count 0 is
+// storage.ErrNoBackup; a store that cannot be listed is an ordinary error.
+func fetchNewest(ctx context.Context, rs restorer.Restorer, store storage.Store, st config.Storage) (storage.Listing, restorer.Artifact, error) {
+	l, err := store.Recent(ctx, st.Prefix, st.Suffix, 2)
+	if err != nil {
+		return l, restorer.Artifact{}, fmt.Errorf("list backups: %w", err)
+	}
+	if l.Count == 0 {
+		return l, restorer.Artifact{}, storage.ErrNoBackup
+	}
+	art, err := rs.Fetch(ctx, store, l.Newest[0])
+	if err != nil {
+		return l, art, fmt.Errorf("fetch backup: %w", err)
+	}
+	return l, art, nil
+}
+
+// backupLevelChecks runs the checks that need only the bucket listing, in a fixed order: age,
+// then size. A check is on only when its setting is. They are computed here, before the restore,
+// and reported with the data checks after it.
+func backupLevelChecks(src config.Source, l storage.Listing, now time.Time) []check.Result {
+	var out []check.Result
+	if src.MaxAge > 0 {
+		out = append(out, check.BackupAge(l.Newest[0].LastModified, now, src.MaxAge))
+	}
+	if src.MinSizeRatio > 0 {
+		var prev *int64
+		if len(l.Newest) > 1 {
+			prev = &l.Newest[1].Size
+		}
+		out = append(out, check.BackupSize(l.Newest[0].Size, prev, src.MinSizeRatio))
+	}
+	return out
 }
 
 // backupOf describes the fetched backup. Its age is measured at fetch time, so it does not grow

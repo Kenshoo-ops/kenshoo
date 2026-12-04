@@ -23,10 +23,7 @@ var (
 
 // reportHarness is a harness whose fake restorer returns a backup of known size and age.
 func reportHarness(t *testing.T) *harness {
-	h := newHarness(t)
-	h.fr.size = 4096
-	h.fr.modified = reportUploaded
-	return h
+	return newHarness(t) // its backup is 4096 bytes, uploaded at reportUploaded
 }
 
 // wantReport checks the parts every report has and returns it for the rest.
@@ -215,7 +212,7 @@ func TestReportInterruptedWhileFetching(t *testing.T) {
 
 func TestReportAStoreClockAheadOfOursGivesAgeZero(t *testing.T) {
 	h := reportHarness(t)
-	h.fr.modified = reportT0.Add(time.Hour)
+	h.backup(4096, reportT0.Add(time.Hour))
 	code, _, _ := h.run(context.Background(), t)
 	r := wantReport(t, h, code, 0, "verified", "")
 	if r.Backup.AgeSeconds != 0 {

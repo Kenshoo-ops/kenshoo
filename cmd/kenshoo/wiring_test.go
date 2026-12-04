@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Kenshoo-ops/kenshoo/internal/config"
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
@@ -25,18 +27,16 @@ type fakeRestorer struct {
 	restoreFn         func(ctx context.Context) error
 	fetches, restores int
 	target            restorer.Target
-	prefix, suffix    string
+	obj               storage.Object // what the run handed to Fetch
 	artPath           string
-	size              int64
-	modified          time.Time
 	onFetch           func() // runs when Fetch is called, before it answers
 }
 
 func (f *fakeRestorer) Name() string { return "pg_dump" }
 
-func (f *fakeRestorer) Fetch(_ context.Context, _ storage.Store, prefix, suffix string) (restorer.Artifact, error) {
+func (f *fakeRestorer) Fetch(_ context.Context, _ storage.Store, obj storage.Object) (restorer.Artifact, error) {
 	f.fetches++
-	f.prefix, f.suffix = prefix, suffix
+	f.obj = obj
 	if f.onFetch != nil {
 		f.onFetch()
 	}
@@ -47,7 +47,7 @@ func (f *fakeRestorer) Fetch(_ context.Context, _ storage.Store, prefix, suffix 
 	if err := os.WriteFile(f.artPath, []byte("x"), 0o600); err != nil {
 		return restorer.Artifact{}, err
 	}
-	return restorer.Artifact{Name: "backup.dump", Path: f.artPath, Size: f.size, LastModified: f.modified}, nil
+	return restorer.Artifact{Name: path.Base(obj.Key), Path: f.artPath, Size: obj.Size, LastModified: obj.LastModified}, nil
 }
 
 func (f *fakeRestorer) Restore(ctx context.Context, _ restorer.Artifact, t restorer.Target) error {
@@ -92,6 +92,9 @@ func (r *recDB) ExtensionStatus(context.Context, string) (installed, available, 
 
 type harness struct {
 	fr           *fakeRestorer
+	rs           restorer.Restorer // used instead of fr when set
+	mem          *storage.MemStore // the bucket, holding one backup by default
+	store        storage.Store     // what the run is given as its store; mem unless a test wraps it
 	db           *recDB
 	provisionErr error
 	onProvision  func() // runs when the database is provisioned, before it answers
@@ -106,12 +109,24 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	return &harness{
+	h := &harness{
 		fr:  &fakeRestorer{dir: t.TempDir()},
 		db:  &recDB{major: 16, scalar: "123456789"},
 		cfg: wiringConfig,
 		now: func() time.Time { return reportT0 },
+		mem: storage.NewMemStore(),
 	}
+	h.store = h.mem
+	h.backup(4096, reportUploaded)
+	return h
+}
+
+// backupKey is where the harness keeps its backup: under the prefix of wiringConfig.
+const backupKey = "my-app/backup.dump"
+
+// backup puts a backup of the given size and upload time in the bucket, replacing the last one.
+func (h *harness) backup(size int, modified time.Time) {
+	h.mem.Put(backupKey, make([]byte, size), modified)
 }
 
 // run executes one full run with fakes. Every output of every test is checked for the DSN password.
@@ -122,9 +137,14 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 		t.Fatal(err)
 	}
 	d := deps{
-		newStore:    memFactory(storage.NewMemStore()),
-		now:         h.now,
-		newRestorer: func(string) (restorer.Restorer, error) { return h.fr, nil },
+		newStore: func(context.Context, config.Storage) (storage.Store, error) { return h.store, nil },
+		now:      h.now,
+		newRestorer: func(string) (restorer.Restorer, error) {
+			if h.rs != nil {
+				return h.rs, nil
+			}
+			return h.fr, nil
+		},
 		provision: func(context.Context, string) (database, error) {
 			h.provisions++
 			if h.onProvision != nil {
@@ -423,32 +443,22 @@ func TestRunDebugRestoreEnvReachesTargetAndHidesTheHint(t *testing.T) {
 	}
 }
 
-func TestRunPassesTheStorageSuffixToFetch(t *testing.T) {
-	for _, suffix := range []string{"", ".dump"} {
-		h := newHarness(t)
-		if suffix != "" {
-			var lines []string
-			found := 0
-			for _, l := range strings.Split(h.cfg, "\n") {
-				lines = append(lines, l)
-				if strings.HasPrefix(strings.TrimSpace(l), "prefix:") {
-					found++
-					indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]
-					lines = append(lines, indent+"suffix: "+suffix)
-				}
-			}
-			if found != 1 {
-				t.Fatalf("found %d prefix lines in the test config, want 1", found)
-			}
-			h.cfg = strings.Join(lines, "\n")
-		}
-		h.run(context.Background(), t)
-		if h.fr.fetches != 1 {
-			t.Fatalf("suffix %q: fetches = %d, want 1", suffix, h.fr.fetches)
-		}
-		if h.fr.suffix != suffix {
-			t.Errorf("config suffix %q reached Fetch as %q", suffix, h.fr.suffix)
-		}
+// The run lists the bucket with the configured prefix and suffix, and hands Fetch the newest
+// object that matches both: an unrelated newer object must never be the one that is restored.
+func TestRunListsWithThePrefixAndSuffixAndFetchesTheNewestMatch(t *testing.T) {
+	h := newHarness(t)
+	h.cfg = strings.Replace(wiringConfig, "prefix: my-app/", "prefix: my-app/\n    suffix: .dump", 1)
+	newer := reportUploaded.Add(time.Hour)
+	h.mem.Put("my-app/notes.txt", []byte("wrong suffix"), newer)
+	h.mem.Put("other/backup.dump", []byte("wrong prefix"), newer)
+	h.mem.Put("my-app/older.dump", []byte("older"), reportUploaded.Add(-time.Hour))
+
+	code, _, errOut := h.run(context.Background(), t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, errOut)
+	}
+	if h.fr.fetches != 1 || h.fr.obj.Key != backupKey {
+		t.Errorf("Fetch got %+v (%d fetches), want %s once", h.fr.obj, h.fr.fetches, backupKey)
 	}
 }
 

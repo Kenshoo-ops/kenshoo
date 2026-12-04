@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // validYAML is a complete, valid configuration. Tests add exactly one problem
@@ -73,6 +74,74 @@ func TestValidateRejectsWrongStorageType(t *testing.T) {
 		err := cfg.Validate()
 		if err == nil || !strings.Contains(err.Error(), "storage.type") {
 			t.Errorf("storage type %q: error = %v, want it to mention storage.type", typ, err)
+		}
+	}
+}
+
+// withSource adds lines to the source section of validYAML.
+func withSource(extra string) string {
+	return strings.Replace(validYAML, "  type: pg_dump\n", "  type: pg_dump\n"+extra, 1)
+}
+
+func TestBackupCheckSettingsLoad(t *testing.T) {
+	cfg, err := Load(writeYAML(t, withSource("  max_age: 26h\n  min_size_ratio: 0.8\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Source.MaxAge != 26*time.Hour {
+		t.Errorf("MaxAge = %v, want 26h", cfg.Source.MaxAge)
+	}
+	if cfg.Source.MinSizeRatio != 0.8 {
+		t.Errorf("MinSizeRatio = %v, want 0.8", cfg.Source.MinSizeRatio)
+	}
+}
+
+func TestBackupCheckSettingsAreOffByDefault(t *testing.T) {
+	cfg, err := Load(writeYAML(t, validYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Source.MaxAge != 0 || cfg.Source.MinSizeRatio != 0 {
+		t.Errorf("MaxAge = %v, MinSizeRatio = %v, want both 0 (off)", cfg.Source.MaxAge, cfg.Source.MinSizeRatio)
+	}
+}
+
+func TestBackupCheckSettingsRejectBadValues(t *testing.T) {
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"negative max_age", "  max_age: -1h\n", "source.max_age must not be negative"},
+		{"max_age in days", "  max_age: 1d\n", "no day unit"},
+		{"max_age without a unit", "  max_age: 26\n", "time.Duration"},
+		{"ratio zero is off, not an error", "", ""},
+		{"negative ratio", "  min_size_ratio: -0.5\n", "source.min_size_ratio"},
+		{"ratio above one", "  min_size_ratio: 1.5\n", "source.min_size_ratio"},
+		{"ratio is NaN", "  min_size_ratio: .nan\n", "source.min_size_ratio"},
+		{"ratio is infinite", "  min_size_ratio: .inf\n", "source.min_size_ratio"},
+		{"ratio of exactly one is allowed", "  min_size_ratio: 1\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeYAML(t, withSource(tt.yaml)))
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuiltInCheckNamesAreReserved(t *testing.T) {
+	for _, name := range []string{"backup-age", "backup-size"} {
+		yaml := strings.Replace(validYAML, "name: users-not-empty", "name: "+name, 1)
+		_, err := Load(writeYAML(t, yaml))
+		if err == nil || !strings.Contains(err.Error(), "reserved") || !strings.Contains(err.Error(), name) {
+			t.Errorf("name %q: error = %v, want it to say the name is reserved", name, err)
 		}
 	}
 }
