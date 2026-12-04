@@ -2,6 +2,7 @@ package pgdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -129,5 +130,71 @@ func TestWithDatabaseRejectsBadDSNsWithoutLeakingThePassword(t *testing.T) {
 		} else if strings.Contains(err.Error(), "secret") {
 			t.Errorf("DSN %q: error leaks the password: %v", dsn, err)
 		}
+	}
+}
+
+// A failed step drops what was created before it; a failed drop must be reported, never hidden.
+func TestProvisionStepsReportsAFailedCleanup(t *testing.T) {
+	stepErr := errors.New("permission denied to create database")
+	dropErr := errors.New("connection refused")
+	steps := []provisionStep{{"create role", "S1"}, {"create database", "S2"}, {"revoke public access to", "S3"}}
+	for _, c := range []struct {
+		name      string
+		failAt    string
+		dropErr   error
+		wantRun   []string
+		wantDrops int
+		wantIs    []error
+		cleanup   bool
+	}{
+		{"the step and the cleanup fail", "S2", dropErr, []string{"S1", "S2"}, 1, []error{stepErr, dropErr}, true},
+		{"the step fails, the cleanup works", "S2", nil, []string{"S1", "S2"}, 1, []error{stepErr}, false},
+		{"every step works", "", nil, []string{"S1", "S2", "S3"}, 0, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var ran []string
+			drops := 0
+			exec := func(_ context.Context, sql string) error {
+				ran = append(ran, sql)
+				if sql == c.failAt {
+					return stepErr
+				}
+				return nil
+			}
+			drop := func(context.Context) error { drops++; return c.dropErr }
+
+			err := provisionSteps(context.Background(), "kenshoo_verify_x", steps, exec, drop)
+
+			if strings.Join(ran, ",") != strings.Join(c.wantRun, ",") {
+				t.Errorf("ran %v, want %v", ran, c.wantRun)
+			}
+			if drops != c.wantDrops {
+				t.Errorf("drop called %d times, want %d", drops, c.wantDrops)
+			}
+			if c.wantIs == nil {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("err = nil, want the failed step")
+			}
+			for _, want := range c.wantIs {
+				if !errors.Is(err, want) {
+					t.Errorf("err = %v, want it to wrap %v", err, want)
+				}
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "create database kenshoo_verify_x") {
+				t.Errorf("err = %q, want it to name the failed step", msg)
+			}
+			if strings.Contains(msg, "cleanup") != c.cleanup {
+				t.Errorf("err = %q, mentions the cleanup: %v, want %v", msg, !c.cleanup, c.cleanup)
+			}
+			if strings.Contains(msg, "\n") {
+				t.Errorf("err = %q, want one line", msg)
+			}
+		})
 	}
 }

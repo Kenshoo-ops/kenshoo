@@ -147,19 +147,37 @@ func Provision(ctx context.Context, adminDSN string) (Database, error) {
 
 	db := Database{name: name, adminDSN: adminDSN, dsn: dsn, serverMajor: major}
 	ident := pgx.Identifier{name}.Sanitize()
-	steps := []struct{ what, sql string }{
+	steps := []provisionStep{
 		{"create role", "CREATE ROLE " + ident + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'"},
 		{"create database", "CREATE DATABASE " + ident + " OWNER " + ident},
 		{"revoke public access to", "REVOKE ALL ON DATABASE " + ident + " FROM PUBLIC"},
 	}
-	for _, s := range steps {
-		if _, err := conn.Exec(ctx, s.sql); err != nil {
-			// Drop is idempotent: it removes whatever was created before the failure.
-			_ = db.Drop(ctx)
-			return Database{}, fmt.Errorf("%s %s (the admin role must be a superuser, or have CREATEDB and CREATEROLE): %w", s.what, name, err)
-		}
+	exec := func(ctx context.Context, sql string) error {
+		_, err := conn.Exec(ctx, sql)
+		return err
+	}
+	if err := provisionSteps(ctx, name, steps, exec, db.Drop); err != nil {
+		return Database{}, err
 	}
 	return db, nil
+}
+
+type provisionStep struct{ what, sql string }
+
+// provisionSteps runs the steps in order. When one fails, drop removes whatever was created
+// before it (Drop is idempotent). If that cleanup fails too, the error says so: a role or a
+// database may be left on the server.
+func provisionSteps(ctx context.Context, name string, steps []provisionStep, exec func(context.Context, string) error, drop func(context.Context) error) error {
+	for _, s := range steps {
+		if err := exec(ctx, s.sql); err != nil {
+			err = fmt.Errorf("%s %s (the admin role must be a superuser, or have CREATEDB and CREATEROLE): %w", s.what, name, err)
+			if dropErr := drop(ctx); dropErr != nil {
+				err = fmt.Errorf("%w; cleanup also failed, %s may be left on the server: %w", err, name, dropErr)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // Drop removes the database. It refuses to touch any database kenshoo did not create, and it
