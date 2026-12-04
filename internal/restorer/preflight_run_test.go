@@ -54,61 +54,6 @@ func TestPreflightCleanArchivePasses(t *testing.T) {
 	}
 }
 
-func TestPreflightDumpNewerThanServerIsAnEnvironmentProblem(t *testing.T) {
-	var rec listCall
-	a := writeTestArchive(t, "PGDMP")
-	err := (pgDump{}).preflight(context.Background(), fakeList(&rec, headerFor("17.2"), "", nil), a, Target{ServerMajor: 16})
-	var pe *PreflightError
-	if !errors.As(err, &pe) {
-		t.Fatalf("error = %v, want a *PreflightError", err)
-	}
-	if pe.Reason != ReasonDumpNewerThanServer {
-		t.Errorf("Reason = %q, want %q", pe.Reason, ReasonDumpNewerThanServer)
-	}
-	if errors.Is(err, ErrRestoreFailed) {
-		t.Error("a too-new dump must not count as a bad backup (that is exit 5)")
-	}
-	if !strings.Contains(err.Error(), "17") || !strings.Contains(err.Error(), "16") {
-		t.Errorf("message should name both versions: %v", err)
-	}
-}
-
-func TestPreflightUnsupportedArchiveVersionIsAnEnvironmentProblem(t *testing.T) {
-	var rec listCall
-	a := writeTestArchive(t, "PGDMP")
-	stderr := "pg_restore: error: unsupported version (1.99) in file header"
-	err := (pgDump{}).preflight(context.Background(), fakeList(&rec, "", stderr, realExitError(t, "1")), a, Target{ServerMajor: 16})
-	var pe *PreflightError
-	if !errors.As(err, &pe) || pe.Reason != ReasonDumpNewerThanServer {
-		t.Fatalf("error = %v, want reason %q", err, ReasonDumpNewerThanServer)
-	}
-	if errors.Is(err, ErrRestoreFailed) {
-		t.Error("an unsupported archive version is not a bad backup")
-	}
-	if strings.Contains(err.Error(), "1.99") || strings.Contains(err.Error(), "file header") {
-		t.Errorf("error copied pg_restore output: %v", err)
-	}
-}
-
-func TestPreflightOtherListFailureIsABadBackup(t *testing.T) {
-	var rec listCall
-	a := writeTestArchive(t, "PGDMP")
-	const leak = "pg_restore: error: could not read from input file: Key (email)=(victim@example.com)\nlevel=INFO msg=forged"
-	err := (pgDump{}).preflight(context.Background(), fakeList(&rec, "", leak, realExitError(t, "1")), a, Target{ServerMajor: 16})
-	var pe *PreflightError
-	if !errors.As(err, &pe) || pe.Reason != ReasonUnreadableArchive {
-		t.Fatalf("error = %v, want reason %q", err, ReasonUnreadableArchive)
-	}
-	if !errors.Is(err, ErrRestoreFailed) {
-		t.Error("an unreadable archive is a bad backup and must wrap ErrRestoreFailed")
-	}
-	for _, bad := range []string{"victim@example.com", "forged", "\n"} {
-		if strings.Contains(err.Error(), bad) {
-			t.Errorf("error carries pg_restore output (%q): %v", bad, err)
-		}
-	}
-}
-
 func TestPreflightTableNamesNeverReachAnyError(t *testing.T) {
 	var rec listCall
 	a := writeTestArchive(t, "PGDMP")
@@ -116,29 +61,6 @@ func TestPreflightTableNamesNeverReachAnyError(t *testing.T) {
 	err := (pgDump{}).preflight(context.Background(), fakeList(&rec, list, "", nil), a, Target{ServerMajor: 16})
 	if err == nil || strings.Contains(err.Error(), "customer_secrets_zq9") {
 		t.Errorf("error = %v: a table name from the archive must never appear", err)
-	}
-}
-
-func TestPreflightCancelledIsNotABadBackup(t *testing.T) {
-	var rec listCall
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	a := writeTestArchive(t, "PGDMP")
-	err := (pgDump{}).preflight(ctx, fakeList(&rec, "", "", realExitError(t, "1")), a, Target{ServerMajor: 16})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("error = %v, want context.Canceled", err)
-	}
-	if errors.Is(err, ErrRestoreFailed) {
-		t.Error("a cancelled run is not a bad backup")
-	}
-}
-
-func TestPreflightMissingBinaryIsNotABadBackup(t *testing.T) {
-	var rec listCall
-	a := writeTestArchive(t, "PGDMP")
-	err := (pgDump{}).preflight(context.Background(), fakeList(&rec, "", "", errors.New("executable file not found")), a, Target{ServerMajor: 16})
-	if err == nil || errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("error = %v, want a plain error that is not ErrRestoreFailed", err)
 	}
 }
 
@@ -191,5 +113,80 @@ func TestRestoreStopsAtAnEnvironmentProblemBeforeRestoring(t *testing.T) {
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
 	if strings.Contains(string(args), "--dbname") {
 		t.Errorf("pg_restore ran the restore anyway: %q", args)
+	}
+}
+
+// Every way pg_restore --list can fail. Only an archive pg_restore cannot read is a bad backup;
+// a dump newer than the server, a cancelled run or a missing tool are not, and no line of
+// pg_restore's output reaches the error.
+func TestPreflightFailures(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	exit1 := realExitError(t, "1")
+	const leak = "pg_restore: error: could not read from input file: Key (email)=(victim@example.com)\nlevel=INFO msg=forged"
+
+	for _, tt := range []struct {
+		name   string
+		ctx    context.Context
+		stdout string // what pg_restore --list prints
+		stderr string
+		runErr error
+
+		reason      string // the PreflightError's reason; empty for a plain error
+		badBackup   bool
+		is          error
+		contains    []string
+		notContains []string
+	}{
+		{
+			name: "the dump is newer than the server", stdout: headerFor("17.2"),
+			reason: ReasonDumpNewerThanServer, contains: []string{"17", "16"}, // names both versions
+		},
+		{
+			name: "pg_restore does not know the archive version", runErr: exit1,
+			stderr: "pg_restore: error: unsupported version (1.99) in file header",
+			reason: ReasonDumpNewerThanServer, notContains: []string{"1.99", "file header"},
+		},
+		{
+			name: "pg_restore cannot read the archive", runErr: exit1, stderr: leak,
+			reason: ReasonUnreadableArchive, badBackup: true,
+			notContains: []string{"victim@example.com", "forged", "\n"},
+		},
+		{name: "the run was cancelled", ctx: cancelled, runErr: exit1, is: context.Canceled},
+		{name: "pg_restore is not installed", runErr: errors.New("executable file not found")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := tt.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			var rec listCall
+			err := (pgDump{}).preflight(ctx, fakeList(&rec, tt.stdout, tt.stderr, tt.runErr), writeTestArchive(t, "PGDMP"), Target{ServerMajor: 16})
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if tt.reason != "" {
+				var pe *PreflightError
+				if !errors.As(err, &pe) || pe.Reason != tt.reason {
+					t.Errorf("error = %v, want a PreflightError with reason %q", err, tt.reason)
+				}
+			}
+			if errors.Is(err, ErrRestoreFailed) != tt.badBackup {
+				t.Errorf("error = %v: wraps ErrRestoreFailed = %v, want %v", err, !tt.badBackup, tt.badBackup)
+			}
+			if tt.is != nil && !errors.Is(err, tt.is) {
+				t.Errorf("error = %v, want it to wrap %v", err, tt.is)
+			}
+			for _, s := range tt.contains {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("error = %q, want it to contain %q", err, s)
+				}
+			}
+			for _, s := range tt.notContains {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("error = %q, must not contain %q", err, s)
+				}
+			}
+		})
 	}
 }

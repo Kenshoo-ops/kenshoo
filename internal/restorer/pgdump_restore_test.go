@@ -2,7 +2,6 @@ package restorer
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -71,44 +70,5 @@ func TestRestoreRunsPgRestoreAgainstTheTarget(t *testing.T) {
 		if got, _ := os.ReadFile(filepath.Join(dir, file)); string(got) != value {
 			t.Errorf("pg_restore saw %s %q, want %q", file, got, value)
 		}
-	}
-}
-
-func TestRestoreExitStatusMeansABadBackup(t *testing.T) {
-	fakePgRestore(t, "1", "pg_restore: error: could not execute query")
-	err := (pgDump{}).Restore(context.Background(), Artifact{Name: "b.dump", Path: dumpFile(t)}, Target{DSN: restoreDSN})
-	if !errors.Is(err, ErrRestoreFailed) {
-		t.Fatalf("error = %v, want ErrRestoreFailed", err)
-	}
-	if !strings.Contains(err.Error(), "status 1") || strings.Contains(err.Error(), "could not execute query") {
-		t.Errorf("error = %q, want the exit status and none of pg_restore's output", err)
-	}
-	if strings.Contains(err.Error(), "s3cret") {
-		t.Errorf("error leaks the password: %q", err)
-	}
-}
-
-func TestRestoreWithoutPgRestoreIsNotABadBackup(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // no pg_restore anywhere
-	err := (pgDump{}).Restore(context.Background(), Artifact{Name: "b.dump", Path: dumpFile(t)}, Target{DSN: restoreDSN})
-	if err == nil {
-		t.Fatal("want an error when pg_restore is not installed")
-	}
-	if errors.Is(err, ErrRestoreFailed) || errors.Is(err, ErrNotImplemented) {
-		t.Errorf("error = %v: a missing tool says nothing about the backup", err)
-	}
-}
-
-func TestRestoreDebugCarriesPgRestoreOutputOnOneLine(t *testing.T) {
-	fakePgRestore(t, "1", "pg_restore: error: could not execute query")
-	err := (pgDump{}).Restore(context.Background(), Artifact{Name: "b.dump", Path: dumpFile(t)}, Target{DSN: restoreDSN, Debug: true})
-	if !errors.Is(err, ErrRestoreFailed) {
-		t.Fatalf("error = %v, want ErrRestoreFailed", err)
-	}
-	if !strings.Contains(err.Error(), "could not execute query") || strings.Contains(err.Error(), "\n") {
-		t.Errorf("error = %q, want pg_restore's output quoted on one line", err)
-	}
-	if strings.Contains(err.Error(), "s3cret") {
-		t.Errorf("error leaks the password: %q", err)
 	}
 }

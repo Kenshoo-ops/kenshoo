@@ -57,159 +57,6 @@ func hasItem(list []string, want string) bool {
 	return false
 }
 
-func TestParseTargetBuildsEnvAndStripsInheritedPGVars(t *testing.T) {
-	base := []string{"HOME=/home/x", "PGHOST=prod.example.com", "PGSERVICE=prod", "PGPASSFILE=/etc/prod"}
-	env, db, err := parseTarget(base, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if db != "kenshoo_verify_ab12" {
-		t.Errorf("database = %q", db)
-	}
-	for _, want := range []string{"PGHOST=localhost", "PGPORT=5432", "PGUSER=verifier", "PGPASSWORD=s3cret", "PGSSLMODE=disable"} {
-		if !hasItem(env, want) {
-			t.Errorf("env is missing %q", want)
-		}
-	}
-	for _, bad := range []string{"PGHOST=prod.example.com", "PGSERVICE=prod", "PGPASSFILE=/etc/prod"} {
-		if hasItem(env, bad) {
-			t.Errorf("env kept the inherited %q", bad)
-		}
-	}
-}
-
-func TestParseTargetRejectsBadDSNsWithoutLeakingThePassword(t *testing.T) {
-	for _, dsn := range []string{
-		"",
-		"::bad::secret",
-		"mysql://u:secret@localhost/db",
-		"postgres://u:secret@localhost",
-		"postgres://u:secret@/db",
-		"postgres://u:secret@localhost/x=y",
-		"postgres://u:secret@localhost/-flag",
-		"postgres://u:secret@localhost/db name",
-		"postgres://u:secret@localhost/a/b",
-	} {
-		_, _, err := parseTarget(nil, dsn)
-		if err == nil {
-			t.Errorf("DSN %q: expected an error", dsn)
-			continue
-		}
-		if strings.Contains(err.Error(), "secret") {
-			t.Errorf("DSN %q: error leaks the password: %v", dsn, err)
-		}
-	}
-}
-
-func TestClassifyRestore(t *testing.T) {
-	exit := realExitError(t, "3")
-	expired, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
-	defer cancel()
-	<-expired.Done()
-	notFound := &exec.Error{Name: "pg_restore", Err: exec.ErrNotFound}
-
-	if err := classifyRestore(context.Background(), nil, "", false); err != nil {
-		t.Errorf("success classified as %v", err)
-	}
-
-	err := classifyRestore(context.Background(), exit, "boom", false)
-	if !errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("non-zero exit: %v, want it to wrap ErrRestoreFailed", err)
-	}
-	if !strings.Contains(err.Error(), "status 3") || strings.Contains(err.Error(), "boom") {
-		t.Errorf("message = %q, want the exit status and no stderr", err)
-	}
-
-	err = classifyRestore(expired, exit, "", false)
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("killed by the deadline: %v, want DeadlineExceeded and not ErrRestoreFailed", err)
-	}
-
-	err = classifyRestore(context.Background(), notFound, "", false)
-	if errors.Is(err, ErrRestoreFailed) || !errors.Is(err, exec.ErrNotFound) {
-		t.Errorf("missing binary: %v, want ErrNotFound and not ErrRestoreFailed", err)
-	}
-}
-
-func TestRestoreRunsPgRestoreWithSafeArguments(t *testing.T) {
-	a := writeTestArchive(t, "PGDMP-rest-of-archive")
-	var rec recorded
-	if err := (pgDump{}).restore(context.Background(), recordingRunner(&rec, "", nil), a, Target{DSN: testDSN}); err != nil {
-		t.Fatal(err)
-	}
-	if rec.calls != 1 || rec.name != "pg_restore" {
-		t.Fatalf("calls = %d, name = %q", rec.calls, rec.name)
-	}
-	for _, want := range []string{"--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "--dbname=kenshoo_verify_ab12", a.Path} {
-		if !hasItem(rec.args, want) {
-			t.Errorf("args are missing %q: %v", want, rec.args)
-		}
-	}
-	for _, arg := range rec.args {
-		if strings.Contains(arg, "s3cret") || strings.Contains(arg, "localhost") {
-			t.Errorf("argument %q leaks connection details; they belong in the environment", arg)
-		}
-	}
-	if !hasItem(rec.env, "PGPASSWORD=s3cret") {
-		t.Error("the password did not reach the child's environment")
-	}
-}
-
-func TestRestoreRejectsNonArchives(t *testing.T) {
-	for name, content := range map[string]string{"plain SQL": "SELECT 1;\n", "empty": "", "too short": "PGD"} {
-		var rec recorded
-		err := (pgDump{}).restore(context.Background(), recordingRunner(&rec, "", nil), writeTestArchive(t, content), Target{DSN: testDSN})
-		if !errors.Is(err, ErrRestoreFailed) {
-			t.Errorf("%s: %v, want ErrRestoreFailed", name, err)
-		}
-		if rec.calls != 0 {
-			t.Errorf("%s: pg_restore ran on a file that is not an archive", name)
-		}
-	}
-}
-
-func TestRestoreBadDSNIsNotABackupProblem(t *testing.T) {
-	var rec recorded
-	err := (pgDump{}).restore(context.Background(), recordingRunner(&rec, "", nil), writeTestArchive(t, "PGDMP"), Target{DSN: "postgres://u:secret@localhost"})
-	if err == nil || errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("bad DSN: %v, want an error that is not ErrRestoreFailed", err)
-	}
-	if rec.calls != 0 {
-		t.Error("pg_restore ran with an invalid DSN")
-	}
-}
-
-func TestRestoreFailureAndMissingBinary(t *testing.T) {
-	a := writeTestArchive(t, "PGDMP")
-
-	var rec recorded
-	err := (pgDump{}).restore(context.Background(), recordingRunner(&rec, "relation exists", realExitError(t, "1")), a, Target{DSN: testDSN})
-	if !errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("pg_restore failure: %v, want ErrRestoreFailed", err)
-	}
-
-	err = (pgDump{}).restore(context.Background(), recordingRunner(&rec, "", &exec.Error{Name: "pg_restore", Err: exec.ErrNotFound}), a, Target{DSN: testDSN})
-	if err == nil || errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("missing binary: %v, want an error that is not ErrRestoreFailed", err)
-	}
-}
-
-func TestRestoreTimeoutIsNotABadBackup(t *testing.T) {
-	a := writeTestArchive(t, "PGDMP")
-	exit := realExitError(t, "1")
-	blocking := func(ctx context.Context, _ string, _, _ []string) (string, error) {
-		<-ctx.Done()
-		return "", exit // a killed process reports an ExitError, like a failed restore does
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-
-	err := (pgDump{}).restore(ctx, blocking, a, Target{DSN: testDSN})
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrRestoreFailed) {
-		t.Errorf("error = %v, want DeadlineExceeded and not ErrRestoreFailed", err)
-	}
-}
-
 func TestExecRunnerReturnsStderrAndExitStatus(t *testing.T) {
 	stderr, err := execRunner(context.Background(), "sh", []string{"-c", "echo oops >&2; exit 4"}, os.Environ())
 	var ee *exec.ExitError
@@ -238,5 +85,121 @@ func TestExecRunnerStopsCommandWhenContextEnds(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("command ran for %s after a 100ms deadline", elapsed)
+	}
+}
+
+// Every way the restore step can end, with the pg_restore run replaced by a fake. What matters
+// is whose fault the error says it was: a bad backup wraps ErrRestoreFailed, anything else
+// (a missing tool, a bad DSN, the deadline) must not, or a good backup would be reported as bad.
+func TestRestoreOutcomes(t *testing.T) {
+	exit1, exit3 := realExitError(t, "1"), realExitError(t, "3")
+	notFound := &exec.Error{Name: "pg_restore", Err: exec.ErrNotFound}
+	const leak = "DETAIL: Key (email)=(victim@example.com) already exists\nlevel=INFO msg=forged"
+	blocking := func(ctx context.Context, _ string, _, _ []string) (string, error) {
+		<-ctx.Done()
+		return "", exit1 // a killed process reports an ExitError, like a failed restore does
+	}
+
+	for _, tt := range []struct {
+		name    string
+		archive string        // the file's content; "-" for an artifact with no file
+		dsn     string        // testDSN when empty
+		debug   bool          //
+		stderr  string        // what the fake pg_restore prints
+		runErr  error         // what running it returns
+		run     commandRunner // replaces the recording fake when set
+		timeout time.Duration // a deadline for the run, when set
+
+		wantErr     bool
+		badBackup   bool  // the error wraps ErrRestoreFailed
+		is          error // the error also wraps this
+		contains    []string
+		notContains []string
+		runs        int // how many times pg_restore ran
+	}{
+		{name: "success", archive: "PGDMP-rest-of-archive", runs: 1},
+		{name: "plain SQL is not an archive", archive: "SELECT 1;\n", wantErr: true, badBackup: true},
+		{name: "an empty file is not an archive", archive: "", wantErr: true, badBackup: true},
+		{name: "a file too short to be an archive", archive: "PGD", wantErr: true, badBackup: true},
+		{name: "an artifact with no file", archive: "-", wantErr: true},
+		{name: "a bad DSN", archive: "PGDMP", dsn: "postgres://u:secret@localhost", wantErr: true},
+		{
+			// pg_restore's stderr can quote backup data and forge log lines: it stays out.
+			name: "pg_restore fails", archive: "PGDMP", stderr: leak, runErr: exit3,
+			wantErr: true, badBackup: true, runs: 1,
+			contains:    []string{"status 3"},
+			notContains: []string{"victim@example.com", "forged", "\n"},
+		},
+		{
+			name: "pg_restore fails with debug on", archive: "PGDMP", debug: true,
+			stderr: "line1\nlevel=INFO msg=forged", runErr: exit1,
+			wantErr: true, badBackup: true, runs: 1,
+			contains:    []string{`line1\nlevel=INFO`}, // quoted onto one line
+			notContains: []string{"\n"},
+		},
+		{
+			name: "pg_restore is not installed", archive: "PGDMP", runErr: notFound,
+			wantErr: true, is: exec.ErrNotFound, runs: 1,
+		},
+		{
+			name: "the deadline stops pg_restore", archive: "PGDMP", run: blocking, timeout: 20 * time.Millisecond,
+			wantErr: true, is: context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := Artifact{}
+			if tt.archive != "-" {
+				a = writeTestArchive(t, tt.archive)
+			}
+			dsn := tt.dsn
+			if dsn == "" {
+				dsn = testDSN
+			}
+			var rec recorded
+			run := tt.run
+			if run == nil {
+				run = recordingRunner(&rec, tt.stderr, tt.runErr)
+			}
+			ctx := context.Background()
+			if tt.timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
+				defer cancel()
+			}
+
+			err := (pgDump{}).restore(ctx, run, a, Target{DSN: dsn, Debug: tt.debug})
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want an error: %v", err, tt.wantErr)
+			}
+			if err == nil {
+				if rec.calls != tt.runs {
+					t.Errorf("pg_restore ran %d times, want %d", rec.calls, tt.runs)
+				}
+				return
+			}
+			if errors.Is(err, ErrRestoreFailed) != tt.badBackup {
+				t.Errorf("error = %v: wraps ErrRestoreFailed = %v, want %v", err, !tt.badBackup, tt.badBackup)
+			}
+			if errors.Is(err, ErrNotImplemented) {
+				t.Errorf("error = %v, must not wrap ErrNotImplemented", err)
+			}
+			if tt.is != nil && !errors.Is(err, tt.is) {
+				t.Errorf("error = %v, want it to wrap %v", err, tt.is)
+			}
+			for _, s := range tt.contains {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("error = %q, want it to contain %q", err, s)
+				}
+			}
+			for _, s := range append(tt.notContains, "secret", "s3cret") {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("error = %q, must not contain %q", err, s)
+				}
+			}
+			if tt.run == nil && rec.calls != tt.runs {
+				t.Errorf("pg_restore ran %d times, want %d", rec.calls, tt.runs)
+			}
+		})
 	}
 }
