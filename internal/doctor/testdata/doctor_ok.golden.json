@@ -1,0 +1,47 @@
+{
+  "kind": "doctor",
+  "schema_version": 1,
+  "kenshoo_version": "v0.2.0",
+  "started_at": "2026-12-04T12:00:00.000Z",
+  "finished_at": "2026-12-04T12:00:01.250Z",
+  "ok": true,
+  "exit_code": 0,
+  "checks": [
+    {
+      "name": "config",
+      "status": "ok",
+      "detail": "configuration is valid",
+      "fix": ""
+    },
+    {
+      "name": "admin_db",
+      "status": "ok",
+      "detail": "connected; the role is a superuser",
+      "fix": ""
+    },
+    {
+      "name": "server_version",
+      "status": "ok",
+      "detail": "PostgreSQL 16, as target.version says",
+      "fix": ""
+    },
+    {
+      "name": "pg_restore",
+      "status": "ok",
+      "detail": "pg_restore 16 matches the server",
+      "fix": ""
+    },
+    {
+      "name": "bucket",
+      "status": "ok",
+      "detail": "2 objects under prefix \"app/\"; newest is \"app/new.dump\", 1000 B, 3h 12m old",
+      "fix": ""
+    },
+    {
+      "name": "disk",
+      "status": "ok",
+      "detail": "1.0 GiB free in \"/tmp\", needs 1.2 KiB; this covers the temp directory only, not the database volume the restore writes to",
+      "fix": ""
+    }
+  ]
+}
