@@ -50,28 +50,6 @@ func TestNewNameFormatAndUniqueness(t *testing.T) {
 	}
 }
 
-func TestWithDatabaseKeepsEverythingButTheName(t *testing.T) {
-	got, err := withDatabase("postgres://admin:pw@db.example:5433/postgres?sslmode=require", "kenshoo_verify_ab")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "postgres://admin:pw@db.example:5433/kenshoo_verify_ab?sslmode=require"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestWithDatabaseRejectsBadDSNsWithoutLeakingThePassword(t *testing.T) {
-	for _, dsn := range []string{"", "mysql://u:pw@host/db", "postgres://u:pw@/db", "not a url pw"} {
-		_, err := withDatabase(dsn, "kenshoo_verify_ab")
-		if err == nil {
-			t.Errorf("DSN %q: expected an error", dsn)
-		} else if strings.Contains(err.Error(), "pw") {
-			t.Errorf("DSN %q: error leaks the password: %v", dsn, err)
-		}
-	}
-}
-
 func TestDropRefusesDatabasesItDidNotCreate(t *testing.T) {
 	for _, d := range []*Database{{}, {name: "production"}, {name: "postgres"}} {
 		err := d.Drop(context.Background())
@@ -113,6 +91,43 @@ func TestServerMajor(t *testing.T) {
 	for _, num := range []string{"120009", "90624", "", "abc"} {
 		if _, err := serverMajor(num); err == nil {
 			t.Errorf("serverMajor(%q): expected an error", num)
+		}
+	}
+}
+
+// withDatabase swaps only the database name: host, port, credentials and sslmode stay.
+func TestWithDatabaseKeepsEverythingButTheName(t *testing.T) {
+	for in, want := range map[string]string{
+		"postgres://admin:pw@db.example:5433/postgres?sslmode=require": "postgres://admin:pw@db.example:5433/kenshoo_verify_ab?sslmode=require",
+		"postgres://u:secret@localhost:5432/postgres?sslmode=disable":  "postgres://u:secret@localhost:5432/kenshoo_verify_ab?sslmode=disable",
+	} {
+		got, err := withDatabase(in, "kenshoo_verify_ab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// withDatabase refuses a DSN it cannot read and any query key that could send the connection
+// somewhere else, and never quotes the password while saying why.
+func TestWithDatabaseRejectsBadDSNsWithoutLeakingThePassword(t *testing.T) {
+	bad := []string{"", "mysql://u:secret@host/db", "postgres://u:secret@/db", "not a url secret"}
+	for _, q := range []string{
+		"dbname=prod", "database=prod", "host=other", "port=1", "user=x", "password=x",
+		"options=-csearch_path%3Dx", "search_path=x", "DBNAME=prod",
+		"sslmode=disable&sslmode=require",
+	} {
+		bad = append(bad, "postgres://u:secret@localhost:5432/postgres?"+q)
+	}
+	for _, dsn := range bad {
+		_, err := withDatabase(dsn, "kenshoo_verify_ab")
+		if err == nil {
+			t.Errorf("DSN %q: expected an error", dsn)
+		} else if strings.Contains(err.Error(), "secret") {
+			t.Errorf("DSN %q: error leaks the password: %v", dsn, err)
 		}
 	}
 }
