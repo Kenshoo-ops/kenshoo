@@ -21,5 +21,8 @@ checks:
   - name: backup-freshness
     sql: "SELECT extract(epoch FROM now() - max(created_at)) FROM transactions"
     expect: "< 26h"
+  # A check kenshoo ships: fails if a table has no rows. Name the tables that may be empty.
+  - builtin: no_empty_tables
+    ignore: [audit_log]
 limits:
   restore_timeout: 15m
