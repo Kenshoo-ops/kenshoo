@@ -50,6 +50,23 @@ type Target struct {
 	// Debug adds pg_restore's raw output to a failed-restore error. Off by default: the
 	// output can quote rows from the backup.
 	Debug bool
+	// Phase, when set, is called as a restore moves from one phase to the next: with
+	// PhasePreflight when it starts, then with PhaseRestore once the preflight passed and
+	// pg_restore is about to run. It lets the caller time the two apart. Nil is fine.
+	Phase func(name string)
+}
+
+// The phases a Restore reports through Target.Phase. Their names are the report's step names.
+const (
+	PhasePreflight = "preflight"
+	PhaseRestore   = "restore"
+)
+
+// phase reports a phase change if the caller asked to hear about it.
+func (t Target) phase(name string) {
+	if t.Phase != nil {
+		t.Phase(name)
+	}
 }
 
 // ExtensionProber asks the throwaway server about one extension.

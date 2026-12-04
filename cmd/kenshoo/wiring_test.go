@@ -29,6 +29,7 @@ type fakeRestorer struct {
 	artPath           string
 	size              int64
 	modified          time.Time
+	onFetch           func() // runs when Fetch is called, before it answers
 }
 
 func (f *fakeRestorer) Name() string { return "pg_dump" }
@@ -36,6 +37,9 @@ func (f *fakeRestorer) Name() string { return "pg_dump" }
 func (f *fakeRestorer) Fetch(_ context.Context, _ storage.Store, prefix, suffix string) (restorer.Artifact, error) {
 	f.fetches++
 	f.prefix, f.suffix = prefix, suffix
+	if f.onFetch != nil {
+		f.onFetch()
+	}
 	if f.fetchErr != nil {
 		return restorer.Artifact{}, f.fetchErr
 	}
@@ -63,6 +67,7 @@ type recDB struct {
 	dropErr    error
 	drops      int
 	dropCtxErr error
+	onQuery    func() // runs for every query, before it answers
 }
 
 func (r *recDB) Name() string     { return "kenshoo_rec" }
@@ -73,7 +78,12 @@ func (r *recDB) Drop(ctx context.Context) error {
 	r.dropCtxErr = ctx.Err()
 	return r.dropErr
 }
-func (r *recDB) QueryScalar(context.Context, string) (string, error) { return r.scalar, r.queryErr }
+func (r *recDB) QueryScalar(context.Context, string) (string, error) {
+	if r.onQuery != nil {
+		r.onQuery()
+	}
+	return r.scalar, r.queryErr
+}
 
 // ExtensionStatus makes recDB a restorer.ExtensionProber: every extension is installed.
 func (r *recDB) ExtensionStatus(context.Context, string) (installed, available, needsSuperuser bool, err error) {
@@ -84,6 +94,7 @@ type harness struct {
 	fr           *fakeRestorer
 	db           *recDB
 	provisionErr error
+	onProvision  func() // runs when the database is provisioned, before it answers
 	provisions   int
 	cfg          string
 	noAdminDSN   bool
@@ -116,6 +127,9 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 		newRestorer: func(string) (restorer.Restorer, error) { return h.fr, nil },
 		provision: func(context.Context, string) (database, error) {
 			h.provisions++
+			if h.onProvision != nil {
+				h.onProvision()
+			}
 			if h.provisionErr != nil {
 				return nil, h.provisionErr
 			}

@@ -15,5 +15,19 @@
   "server": {
     "major": 16
   },
+  "steps": [
+    {
+      "name": "fetch",
+      "duration_ms": 1500
+    },
+    {
+      "name": "provision",
+      "duration_ms": 300
+    },
+    {
+      "name": "preflight",
+      "duration_ms": 200
+    }
+  ],
   "checks": []
 }
