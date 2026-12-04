@@ -4,7 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/Kenshoo-ops/kenshoo/internal/config"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
+	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
 // fakeDB stands in for a provisioned database.
@@ -42,5 +44,9 @@ func testDeps(newStore storeFactory) deps {
 			}
 			return ""
 		},
+		newResults: func(context.Context, config.Storage, string, string) (storage.ResultsStore, error) {
+			return storage.NewMemStore(), nil
+		},
+		newID: func() string { return "testid" },
 	}
 }

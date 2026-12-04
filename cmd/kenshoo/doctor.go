@@ -9,6 +9,7 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/config"
 	"github.com/Kenshoo-ops/kenshoo/internal/doctor"
 	"github.com/Kenshoo-ops/kenshoo/internal/pgdb"
+	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
 // runDoctor is `kenshoo doctor`: read-only checks of the setup. It takes the same seams as a run
@@ -40,6 +41,13 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		in.ConfigErr = err
 	} else {
 		in.Config = cfg
+	}
+	if in.Config != nil && in.Config.Results != nil {
+		id, secret, missing := resultsCredentials(d.getenv)
+		in.ResultsEnvMissing = missing
+		d.doctor.NewResults = func(ctx context.Context, s config.Storage) (storage.Store, error) {
+			return d.newResults(ctx, s, id, secret)
+		}
 	}
 	probes := d.doctor
 	probes.NewStore, probes.Now = d.newStore, d.now

@@ -29,6 +29,7 @@ const (
 	CheckPgRestore     = "pg_restore"
 	CheckBucket        = "bucket"
 	CheckDisk          = "disk"
+	CheckResults       = "results"
 )
 
 // Status is the outcome of one check.
@@ -77,6 +78,9 @@ type Probes struct {
 	PgRestoreMajor func(ctx context.Context) (int, error)
 	// NewStore builds the store the configuration points at. It does not list anything.
 	NewStore func(ctx context.Context, s config.Storage) (storage.Store, error)
+	// NewResults builds the results store client with the results credentials. It does not list
+	// anything and never writes: doctor only reads.
+	NewResults func(ctx context.Context, s config.Storage) (storage.Store, error)
 	// TempDir is the directory a download would be written to.
 	TempDir func() string
 	// FreeSpace returns the bytes available to this process in dir, or ErrUnsupported.
@@ -93,6 +97,9 @@ type Input struct {
 	ConfigErr error
 	// AdminDSN is the value of the admin DSN variable ("" when it is not set).
 	AdminDSN string
+	// ResultsEnvMissing names the results credential variables that are not set. It only matters
+	// when the configuration has a results block.
+	ResultsEnvMissing []string
 	// MinServerMajor is the oldest PostgreSQL major kenshoo supports as the throwaway server.
 	MinServerMajor int
 	// Timeout bounds each check that talks to a remote system. Zero means 30 seconds.
@@ -114,6 +121,7 @@ func Run(ctx context.Context, in Input, p Probes) []Result {
 	r.pgRestore()
 	r.bucket()
 	r.disk()
+	r.resultsStore()
 	return r.results
 }
 
@@ -433,4 +441,42 @@ func humanAge(d time.Duration) string {
 		return fmt.Sprintf("%dm", int(d/time.Minute))
 	}
 	return "under 1m"
+}
+
+// resultsStore checks the optional results store. A missing credential fails: the run would stop
+// with exit 2. A store that cannot be listed only warns, because a run never depends on it and
+// the credentials may be write-only on purpose, which doctor cannot tell from a broken store
+// without writing, and doctor never writes.
+func (r *runner) resultsStore() {
+	switch {
+	case r.in.Config == nil:
+		r.add(CheckResults, Skip, "skipped: the configuration is not valid", "")
+		return
+	case r.in.Config.Results == nil:
+		r.add(CheckResults, Skip, "no results store is configured (optional: add results.storage to keep a report of every run)", "")
+		return
+	}
+	if len(r.in.ResultsEnvMissing) > 0 {
+		r.add(CheckResults, Fail, "results.storage is configured but "+strings.Join(r.in.ResultsEnvMissing, " and ")+" is not set: a run would stop with exit 2",
+			"set the results credentials; they are not the AWS_* ones used for the backups")
+		return
+	}
+	s := r.in.Config.Results.Storage
+	ctx, cancel := r.call()
+	defer cancel()
+	store, err := r.p.NewResults(ctx, s)
+	if err != nil {
+		r.add(CheckResults, Fail, "could not set up the results store client", "check results.storage (endpoint, region, bucket, prefix)")
+		return
+	}
+	if _, err := store.Recent(ctx, s.Prefix, ".json", 1); err != nil {
+		detail := "could not list the results store"
+		if w := r.why(ctx); w != "" {
+			detail += ": " + w
+		}
+		r.add(CheckResults, Warn, detail+"; runs still work, but their reports are only kept if the credentials may write",
+			"this is expected when the credentials are write-only, but then `kenshoo history` cannot read the store; otherwise check results.storage and the credentials")
+		return
+	}
+	r.add(CheckResults, OK, fmt.Sprintf("the results store is reachable and its credentials can list it, under prefix %q", s.Prefix), "")
 }

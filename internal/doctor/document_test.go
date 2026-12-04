@@ -26,6 +26,7 @@ func okResults() []Result {
 		{CheckPgRestore, OK, "pg_restore 16 matches the server", ""},
 		{CheckBucket, OK, `2 objects under prefix "app/"; newest is "app/new.dump", 1000 B, 3h 12m old`, ""},
 		{CheckDisk, OK, `1.0 GiB free in "/tmp", needs 1.2 KiB; this covers the temp directory only, not the database volume the restore writes to`, ""},
+		{CheckResults, Skip, "no results store is configured (optional: add results.storage to keep a report of every run)", ""},
 	}
 }
 
@@ -39,6 +40,8 @@ func failedResults() []Result {
 		{CheckBucket, Warn, `the bucket is reachable but holds no backup under prefix "app/"`,
 			"run your backup job once, or check source.storage.prefix and suffix; kenshoo exits 4 until a backup exists"},
 		{CheckDisk, Skip, "skipped: there is no backup to size", ""},
+		{CheckResults, Fail, "results.storage is configured but KENSHOO_RESULTS_SECRET_ACCESS_KEY is not set: a run would stop with exit 2",
+			"set the results credentials; they are not the AWS_* ones used for the backups"},
 	}
 }
 
@@ -143,8 +146,8 @@ func TestDocumentMatchesTheContract(t *testing.T) {
 	if !strings.Contains(string(b), "<your admin role>") {
 		t.Error("angle brackets in a fix must not be written as \\u003c")
 	}
-	if len(d.Checks) != 6 {
-		t.Errorf("got %d checks, want 6", len(d.Checks))
+	if len(d.Checks) != 7 {
+		t.Errorf("got %d checks, want 7", len(d.Checks))
 	}
 }
 

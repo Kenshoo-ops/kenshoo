@@ -42,6 +42,12 @@
       "status": "ok",
       "detail": "1.0 GiB free in \"/tmp\", needs 1.2 KiB; this covers the temp directory only, not the database volume the restore writes to",
       "fix": ""
+    },
+    {
+      "name": "results",
+      "status": "skip",
+      "detail": "no results store is configured (optional: add results.storage to keep a report of every run)",
+      "fix": ""
     }
   ]
 }

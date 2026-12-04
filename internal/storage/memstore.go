@@ -15,6 +15,10 @@ import (
 type MemStore struct {
 	// DownloadErr, when set, makes every Download fail with this error.
 	DownloadErr error
+	// PutErr, when set, makes every PutObject fail with this error.
+	PutErr error
+	// Clock gives the upload time PutObject records. Nil means time.Now.
+	Clock func() time.Time
 
 	mu      sync.Mutex
 	objects map[string]memObject
@@ -99,4 +103,36 @@ func (m *MemStore) Download(ctx context.Context, key string, dst io.Writer) erro
 	}
 	_, err := io.Copy(dst, bytes.NewReader(o.data))
 	return err
+}
+
+// PutObject stores data under key. Like a real bucket, it replaces an object with the same key.
+func (m *MemStore) PutObject(_ context.Context, key string, data []byte) error {
+	if m.PutErr != nil {
+		return m.PutErr
+	}
+	now := time.Now
+	if m.Clock != nil {
+		now = m.Clock
+	}
+	m.Put(key, append([]byte(nil), data...), now())
+	return nil
+}
+
+// Keys returns every key in the store, in no particular order. Tests use it to see what was written.
+func (m *MemStore) Keys() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keys := make([]string, 0, len(m.objects))
+	for k := range m.objects {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+// Data returns the bytes stored under key and whether the key exists.
+func (m *MemStore) Data(key string) ([]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objects[key]
+	return o.data, ok
 }

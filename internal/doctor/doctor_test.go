@@ -99,13 +99,17 @@ func TestAHealthySetupPassesEveryCheckAndNeverDownloads(t *testing.T) {
 	w := newWorld()
 	rs := w.run()
 
-	want := []string{CheckConfig, CheckAdminDB, CheckServerVersion, CheckPgRestore, CheckBucket, CheckDisk}
+	want := []string{CheckConfig, CheckAdminDB, CheckServerVersion, CheckPgRestore, CheckBucket, CheckDisk, CheckResults}
 	if len(rs) != len(want) {
 		t.Fatalf("got %d results, want %d: %+v", len(rs), len(want), rs)
 	}
 	for i, name := range want {
 		if rs[i].Name != name {
 			t.Errorf("result %d is %q, want %q (the order is part of the output)", i, rs[i].Name, name)
+		}
+		if name == CheckResults {
+			wantStatus(t, rs, name, Skip) // no results store in the healthy world: it is optional
+			continue
 		}
 		wantStatus(t, rs, name, OK)
 	}
@@ -448,4 +452,76 @@ func TestHumanUnits(t *testing.T) {
 			t.Errorf("humanAge(%v) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// resultsWorld is the healthy world with a results store configured.
+func resultsWorld() (*world, *spyStore) {
+	w := newWorld()
+	w.in.Config.Results = &config.Results{Storage: config.Storage{Bucket: "kenshoo-results", Prefix: "runs/"}}
+	rs := &spyStore{MemStore: storage.NewMemStore()}
+	w.p.NewResults = func(context.Context, config.Storage) (storage.Store, error) { return rs, nil }
+	return w, rs
+}
+
+func TestResults(t *testing.T) {
+	t.Run("not configured is a skip that says it is optional", func(t *testing.T) {
+		w := newWorld()
+		r := wantStatus(t, w.run(), CheckResults, Skip)
+		if !strings.Contains(r.Detail, "optional") {
+			t.Errorf("detail = %q", r.Detail)
+		}
+	})
+	t.Run("reachable and listable passes", func(t *testing.T) {
+		w, rs := resultsWorld()
+		r := wantStatus(t, w.run(), CheckResults, OK)
+		if rs.gotPrefix != "runs/" || rs.gotSuffix != ".json" {
+			t.Errorf("listed prefix %q suffix %q, want runs/ and .json", rs.gotPrefix, rs.gotSuffix)
+		}
+		if !strings.Contains(r.Detail, `"runs/"`) {
+			t.Errorf("detail = %q", r.Detail)
+		}
+	})
+	t.Run("a missing credential fails and names it", func(t *testing.T) {
+		w, _ := resultsWorld()
+		w.in.ResultsEnvMissing = []string{"KENSHOO_RESULTS_SECRET_ACCESS_KEY"}
+		r := wantStatus(t, w.run(), CheckResults, Fail)
+		if !strings.Contains(r.Detail, "KENSHOO_RESULTS_SECRET_ACCESS_KEY") || !strings.Contains(r.Detail, "exit 2") {
+			t.Errorf("detail = %q", r.Detail)
+		}
+		if got := ExitCode(w.run()); got != ExitFail {
+			t.Errorf("exit code = %d, want %d: a run would stop", got, ExitFail)
+		}
+	})
+	t.Run("a store that cannot be listed is a warning, not a failure", func(t *testing.T) {
+		w, rs := resultsWorld()
+		rs.listErr = errors.New("AccessDenied for key AKIASECRET at s3.example")
+		rs2 := w.run()
+		r := wantStatus(t, rs2, CheckResults, Warn)
+		if strings.Contains(r.Detail+r.Fix, "AKIASECRET") || strings.Contains(r.Detail+r.Fix, "s3.example") {
+			t.Errorf("the result quotes the remote error: %+v", r)
+		}
+		if !strings.Contains(r.Fix, "write-only") {
+			t.Errorf("fix = %q, want it to mention write-only credentials", r.Fix)
+		}
+		if got := ExitCode(rs2); got != ExitOK {
+			t.Errorf("exit code = %d, want %d: a run does not depend on the results store", got, ExitOK)
+		}
+	})
+	t.Run("a client that cannot be built fails", func(t *testing.T) {
+		w, _ := resultsWorld()
+		w.p.NewResults = func(context.Context, config.Storage) (storage.Store, error) { return nil, errors.New("bad") }
+		wantStatus(t, w.run(), CheckResults, Fail)
+	})
+	t.Run("an invalid configuration is a skip", func(t *testing.T) {
+		w := newWorld()
+		w.in.Config, w.in.ConfigErr = nil, errors.New("invalid")
+		wantStatus(t, w.run(), CheckResults, Skip)
+	})
+	t.Run("the check never writes or downloads", func(t *testing.T) {
+		w, rs := resultsWorld()
+		w.run()
+		if rs.downloads != 0 || len(rs.Keys()) != 0 {
+			t.Errorf("downloads = %d, keys = %v", rs.downloads, rs.Keys())
+		}
+	})
 }

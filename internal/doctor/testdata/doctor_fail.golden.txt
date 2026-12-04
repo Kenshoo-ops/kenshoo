@@ -6,4 +6,6 @@ ok   pg_restore      pg_restore 16 matches the server
 warn bucket          the bucket is reachable but holds no backup under prefix "app/"
      fix: run your backup job once, or check source.storage.prefix and suffix; kenshoo exits 4 until a backup exists
 skip disk            skipped: there is no backup to size
-result: fail (1 fail, 1 warn)
+fail results         results.storage is configured but KENSHOO_RESULTS_SECRET_ACCESS_KEY is not set: a run would stop with exit 2
+     fix: set the results credentials; they are not the AWS_* ones used for the backups
+result: fail (2 fail, 1 warn)

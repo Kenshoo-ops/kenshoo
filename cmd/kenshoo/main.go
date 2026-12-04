@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -76,6 +77,10 @@ type deps struct {
 	// doctor holds what `kenshoo doctor` reads from the machine. Its NewStore and Now are not
 	// used: the doctor takes newStore and now from this struct, like a run does.
 	doctor doctor.Probes
+	// newResults builds the results store, and newID names a report so two reports never share a
+	// key. Both are replaced in tests.
+	newResults resultsFactory
+	newID      func() string
 }
 
 func productionDeps() deps {
@@ -86,6 +91,8 @@ func productionDeps() deps {
 		getenv:      os.Getenv,
 		now:         time.Now,
 		doctor:      productionDoctorProbes(),
+		newResults:  newS3Results,
+		newID:       randomID,
 	}
 }
 
@@ -141,9 +148,14 @@ func exitCode(s verify.State) int {
 // runWith runs kenshoo and returns the process exit code. The report of the run is built by
 // runReport; a later change prints it.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
-	// The one subcommand. It must come first: a flag-style run never reads a word after its flags.
-	if len(args) > 0 && args[0] == "doctor" {
-		return runDoctor(ctx, args[1:], stdout, stderr, d)
+	// The subcommands. They must come first: a flag-style run never reads a word after its flags.
+	if len(args) > 0 {
+		switch args[0] {
+		case "doctor":
+			return runDoctor(ctx, args[1:], stdout, stderr, d)
+		case "history":
+			return runHistory(ctx, args[1:], stdout, stderr, d)
+		}
 	}
 	code, _ := runReport(ctx, args, stdout, stderr, d)
 	return code
@@ -194,6 +206,9 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		Checks:         []report.Check{}, // always a list, empty until the checks have run
 	}
 	steps := newStepTimer(d.now)
+	// resultsStore is where the report is written after the run; nil when no results store is configured.
+	var resultsStore storage.ResultsStore
+	var resultsPrefix string
 	// finish is the only way out once a run has started, so no path can forget the report.
 	finish := func(code int, state, reason string) (int, *report.Report) {
 		rep.State, rep.Reason, rep.ExitCode = state, reason, code
@@ -204,6 +219,10 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 			// No report could be built, so there is no verdict to hand on: kenshoo could not judge.
 			code = exitError
 			rep.ExitCode = code
+		}
+		// Last, and only a warning: the verdict is already decided.
+		if resultsStore != nil {
+			writeResults(ctx, resultsStore, resultsPrefix, d.newID(), rep, progress, stderr)
 		}
 		return code, rep
 	}
@@ -222,6 +241,23 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return exitVerified, nil
 	}
 
+	// A results store that is configured but cannot be reached with its own credentials is a
+	// setup mistake, like a missing admin DSN, so it stops the run before any work: a job that
+	// verified backups every night and kept no history would hide the mistake for months.
+	if cfg.Results != nil {
+		id, secret, missing := resultsCredentials(d.getenv)
+		if len(missing) > 0 {
+			fmt.Fprintf(stderr, "error: results.storage is configured, so set %s (the results store has its own credentials, not the AWS ones used for the backups)\n", strings.Join(missing, " and "))
+			return finish(exitUsage, failed, report.ReasonUsage)
+		}
+		rs, err := d.newResults(ctx, cfg.Results.Storage, id, secret)
+		if err != nil {
+			// The run goes on: not being able to keep a report is never a reason to judge the backup less.
+			fmt.Fprintf(stderr, "warning: could not set up the results store, this run's report will not be kept: %v\n", err)
+		} else {
+			resultsStore, resultsPrefix = rs, cfg.Results.Storage.Prefix
+		}
+	}
 	// Fail before any network call: a missing setting should not cost a download.
 	adminDSN := d.getenv(adminDSNEnv)
 	if adminDSN == "" {
