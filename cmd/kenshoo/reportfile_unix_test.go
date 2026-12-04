@@ -25,6 +25,30 @@ func TestReportFileIsPrivate(t *testing.T) {
 	}
 }
 
+// O_CREATE's mode applies only to a new file: a replaced file must be made private too.
+func TestReportFileReplacedIsMadePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil { // set explicitly: the umask may have narrowed it
+		t.Fatal(err)
+	}
+	h := reportHarness(t)
+	h.args = []string{"--report", path}
+	h.run(context.Background(), t)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600", info.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(path); string(b) == "old" {
+		t.Error("the report was not written over the old file")
+	}
+}
+
 func TestReportFileRefusesASymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "precious")
