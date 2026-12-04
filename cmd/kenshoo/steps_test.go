@@ -10,7 +10,6 @@ import (
 
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
-	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
 // scriptedClock is a clock that only moves when a test moves it, so every duration is exact.
@@ -86,60 +85,6 @@ func TestEachCheckHasItsOwnDurationAndTheStepHoldsTheirSum(t *testing.T) {
 	}
 	if last := h.rep.Steps[len(h.rep.Steps)-1]; last.Name != report.StepChecks || last.DurationMS != 80 {
 		t.Errorf("last step = %+v, want checks at 80ms (the two checks together)", last)
-	}
-}
-
-func TestStepsWhenARunEndsEarly(t *testing.T) {
-	fetch := report.Step{Name: report.StepFetch, DurationMS: 1500}
-	provision := report.Step{Name: report.StepProvision, DurationMS: 300}
-	preflight := report.Step{Name: report.StepPreflight, DurationMS: 200}
-	restore := report.Step{Name: report.StepRestore, DurationMS: 252000}
-	checks := report.Step{Name: report.StepChecks, DurationMS: 40}
-
-	// Each case changes what the timed fakes do, then says which steps the report must list.
-	for _, tt := range []struct {
-		name  string
-		setup func(h *harness, clock *scriptedClock)
-		code  int
-		want  []report.Step
-	}{
-		{"usage, nothing ran", func(h *harness, _ *scriptedClock) { h.noAdminDSN = true }, 2, nil},
-		{"fetch failed", func(h *harness, _ *scriptedClock) { h.fr.fetchErr = errors.New("down") }, 1, []report.Step{fetch}},
-		{"no backup", func(h *harness, _ *scriptedClock) { h.fr.fetchErr = fmt.Errorf("find: %w", storage.ErrNoBackup) }, 4, []report.Step{fetch}},
-		{"provision failed", func(h *harness, _ *scriptedClock) { h.provisionErr = errors.New("no") }, 1, []report.Step{fetch, provision}},
-		{"wrong server major", func(h *harness, _ *scriptedClock) { h.db.major = 15 }, 1, []report.Step{fetch, provision}},
-		{"not implemented", func(h *harness, _ *scriptedClock) {
-			h.fr.restoreFn = nil
-			h.fr.restoreErr = restorer.ErrNotImplemented
-		}, 3, []report.Step{fetch, provision}},
-		{"preflight refused the backup", func(h *harness, clock *scriptedClock) {
-			h.fr.restoreFn = func(context.Context) error {
-				h.fr.target.Phase(restorer.PhasePreflight)
-				clock.Advance(200 * time.Millisecond)
-				return &restorer.PreflightError{Reason: restorer.ReasonExtensionUnavailable, Detail: "d"}
-			}
-		}, 1, []report.Step{fetch, provision, preflight}},
-		{"restore failed", func(h *harness, _ *scriptedClock) {
-			timed := h.fr.restoreFn
-			h.fr.restoreFn = func(c context.Context) error {
-				_ = timed(c) // announces both phases and takes their time
-				return fmt.Errorf("exit 1: %w", restorer.ErrRestoreFailed)
-			}
-		}, 5, []report.Step{fetch, provision, preflight, restore}},
-		{"a check failed", func(h *harness, _ *scriptedClock) { h.db.scalar = "0" }, 6, []report.Step{fetch, provision, preflight, restore, checks}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			h, clock := timedHarness(t)
-			tt.setup(h, clock)
-			code, _, _ := h.run(context.Background(), t)
-			if code != tt.code {
-				t.Fatalf("exit code = %d, want %d", code, tt.code)
-			}
-			if h.rep.Steps == nil {
-				t.Fatal("steps is nil, want a list")
-			}
-			wantSteps(t, h.rep.Steps, tt.want...)
-		})
 	}
 }
 

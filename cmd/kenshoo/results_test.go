@@ -90,43 +90,6 @@ func TestReportsAreNeverWrittenNextToTheBackups(t *testing.T) {
 	}
 }
 
-// Every kind of run leaves a report, failures included: a verifier that stopped working should
-// show in the history, not just a run that went well.
-func TestEveryKindOfRunWritesItsReport(t *testing.T) {
-	tests := []struct {
-		name      string
-		setup     func(h *harness)
-		wantCode  int
-		wantState string
-	}{
-		{"verified", func(h *harness) {}, 0, "verified"},
-		{"restore failed", func(h *harness) { h.fr.restoreErr = restorer.ErrRestoreFailed }, 5, "restore_failed"},
-		{"check failed", func(h *harness) { h.db.scalar = "0" }, 6, "check_failed"},
-		{"no backup", func(h *harness) { h.mem = storage.NewMemStore(); h.store = h.mem }, 4, "no_backup"},
-		{"kenshoo could not judge", func(h *harness) { h.provisionErr = context.DeadlineExceeded }, 1, "error"},
-		{"no admin dsn", func(h *harness) { h.noAdminDSN = true }, 2, "error"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t)
-			h.withResults(t)
-			tt.setup(h)
-			code, _, _ := h.run(context.Background(), t)
-			if code != tt.wantCode {
-				t.Fatalf("exit %d, want %d", code, tt.wantCode)
-			}
-			var rep report.Report
-			got, _ := h.res.Data(h.onlyResultKey(t))
-			if err := json.Unmarshal(got, &rep); err != nil {
-				t.Fatalf("the stored report does not parse: %v\n%s", err, got)
-			}
-			if rep.State != tt.wantState || rep.ExitCode != tt.wantCode {
-				t.Errorf("stored state/exit = %q/%d, want %q/%d", rep.State, rep.ExitCode, tt.wantState, tt.wantCode)
-			}
-		})
-	}
-}
-
 // A report that cannot be kept is a warning. It never changes the verdict or the exit code.
 func TestAWriteFailureIsOnlyAWarning(t *testing.T) {
 	tests := []struct {

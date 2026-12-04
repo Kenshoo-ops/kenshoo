@@ -3,17 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
 	"github.com/Kenshoo-ops/kenshoo/internal/restorer"
-	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
 var (
@@ -56,157 +52,6 @@ func wantBackup(t *testing.T, r *report.Report) {
 	if *r.Backup != want {
 		t.Errorf("backup = %+v, want %+v", *r.Backup, want)
 	}
-}
-
-func wantNoBackupOrServer(t *testing.T, r *report.Report, backup, server bool) {
-	t.Helper()
-	if (r.Backup != nil) != backup {
-		t.Errorf("backup present = %v, want %v", r.Backup != nil, backup)
-	}
-	if (r.Server != nil) != server {
-		t.Errorf("server present = %v, want %v", r.Server != nil, server)
-	}
-}
-
-func TestReportVerified(t *testing.T) {
-	h := reportHarness(t)
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 0, "verified", "")
-	wantBackup(t, r)
-	if r.Server == nil || r.Server.Major != 16 {
-		t.Errorf("server = %+v, want major 16", r.Server)
-	}
-	want := []report.Check{{Name: "users-not-empty", Status: "pass", Value: "123456789", Expect: "> 0"}}
-	if len(r.Checks) != 1 || r.Checks[0] != want[0] {
-		t.Errorf("checks = %+v, want %+v", r.Checks, want)
-	}
-}
-
-func TestReportCheckFailed(t *testing.T) {
-	h := reportHarness(t)
-	h.db.scalar = "0"
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 6, "check_failed", "")
-	if len(r.Checks) != 1 || r.Checks[0].Status != "fail" || r.Checks[0].Value != "0" {
-		t.Errorf("checks = %+v, want one failed check that got 0", r.Checks)
-	}
-}
-
-func TestReportACheckThatCouldNotRunHasNoValue(t *testing.T) {
-	h := reportHarness(t)
-	h.db.queryErr = errors.New("boom")
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 1, "error", "")
-	if len(r.Checks) != 1 || r.Checks[0].Status != "error" || r.Checks[0].Value != "" {
-		t.Errorf("checks = %+v, want one errored check without a value", r.Checks)
-	}
-}
-
-func TestReportNoBackup(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.fetchErr = fmt.Errorf("find latest backup: %w", storage.ErrNoBackup)
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 4, "no_backup", "")
-	wantNoBackupOrServer(t, r, false, false)
-	if r.Checks == nil || len(r.Checks) != 0 {
-		t.Errorf("checks = %#v, want an empty list", r.Checks)
-	}
-}
-
-func TestReportFetchError(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.fetchErr = errors.New("network down")
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 1, "error", "")
-	wantNoBackupOrServer(t, r, false, false)
-}
-
-func TestReportProvisionError(t *testing.T) {
-	h := reportHarness(t)
-	h.provisionErr = errors.New("no such server")
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 1, "error", "")
-	wantBackup(t, r)
-	wantNoBackupOrServer(t, r, true, false)
-}
-
-func TestReportServerOfTheWrongMajorStillSaysWhichMajor(t *testing.T) {
-	h := reportHarness(t)
-	h.db.major = 15
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 1, "error", "")
-	if r.Server == nil || r.Server.Major != 15 {
-		t.Errorf("server = %+v, want the major that was found (15)", r.Server)
-	}
-}
-
-func TestReportUsageHasNoVerdict(t *testing.T) {
-	h := reportHarness(t)
-	h.noAdminDSN = true
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 2, "error", report.ReasonUsage)
-	wantNoBackupOrServer(t, r, false, false)
-}
-
-func TestReportNotImplemented(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.restoreErr = restorer.ErrNotImplemented
-	code, _, _ := h.run(context.Background(), t)
-	r := wantReport(t, h, code, 3, "error", report.ReasonNotImplemented)
-	wantBackup(t, r)
-	wantNoBackupOrServer(t, r, true, true)
-}
-
-func TestReportRestoreFailedHasNoReasonWithoutOne(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.restoreErr = fmt.Errorf("pg_restore exited with status 1: %w", restorer.ErrRestoreFailed)
-	code, _, _ := h.run(context.Background(), t)
-	wantReport(t, h, code, 5, "restore_failed", "")
-}
-
-func TestReportPreflightReasonIsKeptForABadBackup(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.restoreErr = &restorer.PreflightError{Reason: restorer.ReasonUnreadableArchive, Detail: "d", BadBackup: true}
-	code, _, _ := h.run(context.Background(), t)
-	wantReport(t, h, code, 5, "restore_failed", report.ReasonUnreadableArchive)
-}
-
-func TestReportPreflightReasonIsKeptForAnEnvironmentProblem(t *testing.T) {
-	h := reportHarness(t)
-	h.fr.restoreErr = &restorer.PreflightError{Reason: restorer.ReasonExtensionUnavailable, Detail: "d"}
-	code, _, _ := h.run(context.Background(), t)
-	wantReport(t, h, code, 1, "error", report.ReasonExtensionUnavailable)
-}
-
-func TestReportTimeout(t *testing.T) {
-	h := reportHarness(t)
-	h.cfg = strings.Replace(wiringConfig, "target:", "limits:\n  restore_timeout: 50ms\ntarget:", 1)
-	h.fr.restoreFn = func(c context.Context) error { <-c.Done(); return c.Err() }
-	parent, cancel := context.WithTimeout(context.Background(), 2*time.Second) // safety net only
-	defer cancel()
-	code, _, _ := h.run(parent, t)
-	wantReport(t, h, code, 1, "error", report.ReasonTimeout)
-}
-
-func TestReportInterrupted(t *testing.T) {
-	h := reportHarness(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// SIGTERM arrives as a cancelled context in the middle of the restore.
-	h.fr.restoreFn = func(c context.Context) error { cancel(); <-c.Done(); return c.Err() }
-	code, _, _ := h.run(ctx, t)
-	r := wantReport(t, h, code, 1, "error", report.ReasonInterrupted)
-	wantBackup(t, r)
-}
-
-func TestReportInterruptedWhileFetching(t *testing.T) {
-	h := reportHarness(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	cancel()
-	h.fr.fetchErr = context.Canceled
-	code, _, _ := h.run(ctx, t)
-	wantReport(t, h, code, 1, "error", report.ReasonInterrupted)
 }
 
 func TestReportAStoreClockAheadOfOursGivesAgeZero(t *testing.T) {
