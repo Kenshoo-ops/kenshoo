@@ -88,6 +88,9 @@ eq "an unset restore timeout uses the 15m default" CronJob '.spec.jobTemplate.sp
 refuses "a restore timeout that is not a duration is refused" "invalid duration" --set config.limits.restore_timeout=forever
 refuses "a negative restore timeout is refused" "must not be negative" --set config.limits.restore_timeout=-5m
 refuses "a negative timeout under one second is still negative" "must not be negative" --set config.limits.restore_timeout=-500ms
+eq "a timeout under one second is not the 15m default" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 301 --set config.limits.restore_timeout=500ms --set job.activeDeadlineSeconds=301
+refuses "a timeout under one second still counts as one second" "must be at least" --set config.limits.restore_timeout=500ms --set job.activeDeadlineSeconds=300
+refuses "a fractional timeout is rounded up, not down" "must be at least" --set config.limits.restore_timeout=1500ms --set job.activeDeadlineSeconds=301
 refuses "a zero restore timeout means the 15m default, so a deadline one second short is refused" "must be at least" --set config.limits.restore_timeout=0 --set job.activeDeadlineSeconds=1199
 refuses "0s is the same as 0" "must be at least" --set config.limits.restore_timeout=0s --set job.activeDeadlineSeconds=1199
 eq "a zero restore timeout with a deadline exactly at the 15m margin is accepted" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1200 --set config.limits.restore_timeout=0 --set job.activeDeadlineSeconds=1200
