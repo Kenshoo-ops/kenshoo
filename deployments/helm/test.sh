@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Asserts the chart's guarantees against the rendered manifests. Needs helm and yq (mikefarah).
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 failures=0
 render() { helm template kenshoo . -f ci/example-values.yaml "$@" 2>&1; }
 pass() { echo "ok   $1"; }
@@ -65,7 +65,7 @@ policy_selects_the_pods() {
   pod=$(printf '%s\n' "$out" | yq "select(.kind == \"CronJob\") | .spec.jobTemplate.spec.template.metadata.labels | to_entries | .[] | .key + \"=\" + .value")
   [[ -n "$sel" ]] || { fail "$name" "the policy selects nothing"; return; }
   while IFS= read -r pair; do
-    printf '%s\n' "$pod" | grep -qxF "$pair" || { fail "$name" "the pod template lacks the label $pair"; return; }
+    grep -qxF "$pair" <<< "$pod" || { fail "$name" "the pod template lacks the label $pair"; return; }
   done <<< "$sel"
   pass "$name"
 }
