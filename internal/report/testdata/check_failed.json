@@ -14,12 +14,35 @@
   "server": {
     "major": 16
   },
+  "steps": [
+    {
+      "name": "fetch",
+      "duration_ms": 1500
+    },
+    {
+      "name": "provision",
+      "duration_ms": 300
+    },
+    {
+      "name": "preflight",
+      "duration_ms": 200
+    },
+    {
+      "name": "restore",
+      "duration_ms": 252000
+    },
+    {
+      "name": "checks",
+      "duration_ms": 40
+    }
+  ],
   "checks": [
     {
       "name": "users-not-empty",
       "status": "fail",
       "value": 0,
-      "expect": "> 0"
+      "expect": "> 0",
+      "duration_ms": 25
     }
   ]
 }

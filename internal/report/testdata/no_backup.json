@@ -5,5 +5,11 @@
   "exit_code": 4,
   "started_at": "2026-12-03T10:00:00.000Z",
   "finished_at": "2026-12-03T10:00:01.500Z",
+  "steps": [
+    {
+      "name": "fetch",
+      "duration_ms": 120
+    }
+  ],
   "checks": []
 }

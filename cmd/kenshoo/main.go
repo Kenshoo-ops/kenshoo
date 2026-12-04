@@ -175,11 +175,15 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		SchemaVersion:  report.SchemaVersion,
 		KenshooVersion: version,
 		StartedAt:      report.Time(d.now()),
+		Steps:          []report.Step{},  // always a list, empty until a step has run
 		Checks:         []report.Check{}, // always a list, empty until the checks have run
 	}
+	steps := newStepTimer(d.now)
 	// finish is the only way out once a run has started, so no path can forget the report.
 	finish := func(code int, state, reason string) (int, *report.Report) {
 		rep.State, rep.Reason, rep.ExitCode = state, reason, code
+		steps.end() // a step that was cut off still counts, up to now
+		rep.Steps = steps.steps
 		rep.FinishedAt = report.Time(d.now())
 		if !emit(rep, *format, *reportPath, stdout, stderr) {
 			// No report could be built, so there is no verdict to hand on: kenshoo could not judge.
@@ -235,7 +239,9 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return finish(exitError, failed, "")
 	}
 
+	steps.begin(report.StepFetch)
 	art, fetchErr := rs.Fetch(ctx, store, cfg.Source.Storage.Prefix, cfg.Source.Storage.Suffix)
+	steps.end()
 	if fetchErr != nil {
 		state := verify.Decide(fetchErr, nil, nil)
 		reason := ""
@@ -259,7 +265,9 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	rep.Backup = backupOf(art, d.now())
 	fmt.Fprintf(progress, "fetched backup %s\n", art.Name)
 
+	steps.begin(report.StepProvision)
 	db, err := d.provision(ctx, adminDSN)
+	steps.end()
 	if err != nil {
 		if timedOut(ctx) {
 			reportTimeout(stderr, cfg.Limits.RestoreTimeout)
@@ -287,7 +295,20 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	if p, ok := db.(restorer.ExtensionProber); ok {
 		target.Extensions = p
 	}
+	// The restorer says when it moves from the preflight to pg_restore, so the two are timed apart.
+	// A restorer that never says (it has no preflight) is timed as one restore step.
+	phased := false
+	target.Phase = func(name string) {
+		phased = true
+		steps.begin(name)
+	}
+	restoreStart := d.now()
 	restoreErr := rs.Restore(ctx, art, target)
+	if phased {
+		steps.end()
+	} else if !errors.Is(restoreErr, restorer.ErrNotImplemented) {
+		steps.span(report.StepRestore, restoreStart)
+	}
 	if errors.Is(restoreErr, restorer.ErrNotImplemented) {
 		fmt.Fprintf(stderr, "restoring %q backups is not implemented yet\n", cfg.Source.Type)
 		return finish(exitNotImplemented, failed, report.ReasonNotImplemented)
@@ -320,8 +341,14 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		return finish(exitCode(state), string(state), reason)
 	}
 	fmt.Fprintf(progress, "restored backup into %s\n", db.Name())
+	// Only a restore that worked says how long recovery takes; a failed one just stopped.
+	if took, ok := steps.duration(report.StepRestore); ok {
+		fmt.Fprintf(progress, "restore took %s\n", formatTook(took))
+	}
 
-	results := check.RunAll(ctx, db, checks)
+	steps.begin(report.StepChecks)
+	results := check.RunAll(ctx, db, checks, d.now)
+	steps.end()
 	rep.Checks = checksOf(results)
 	for _, r := range results {
 		fmt.Fprintf(progress, "%-5s %s: %s\n", r.Status, r.Name, r.Detail)
@@ -359,10 +386,11 @@ func checksOf(results []check.Result) []report.Check {
 	out := make([]report.Check, 0, len(results))
 	for _, r := range results {
 		out = append(out, report.Check{
-			Name:   r.Name,
-			Status: string(r.Status),
-			Value:  report.Number(r.Value),
-			Expect: r.Expect,
+			Name:       r.Name,
+			Status:     string(r.Status),
+			Value:      report.Number(r.Value),
+			Expect:     r.Expect,
+			DurationMS: millis(r.Duration),
 		})
 	}
 	return out

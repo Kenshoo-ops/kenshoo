@@ -48,13 +48,15 @@ type Check interface {
 
 // RunAll runs every check in order and returns all results, even after a failure,
 // so one report shows everything that is wrong.
-func RunAll(ctx context.Context, q Querier, checks []Check) []Result {
+//
+// now is the clock that times each check; production passes time.Now, tests pass a fake one.
+func RunAll(ctx context.Context, q Querier, checks []Check, now func() time.Time) []Result {
 	results := make([]Result, 0, len(checks))
 	for _, c := range checks {
-		start := time.Now()
+		start := now()
 		r := c.Run(ctx, q)
 		r.Name = c.Name()
-		r.Duration = time.Since(start)
+		r.Duration = now().Sub(start)
 		results = append(results, r)
 	}
 	return results

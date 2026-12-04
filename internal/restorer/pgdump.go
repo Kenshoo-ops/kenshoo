@@ -68,11 +68,19 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, prefix, suffix str
 // Restore loads the artifact into the database t.DSN names with pg_restore. The error says whose
 // fault a failure is: ErrRestoreFailed means the backup is bad, anything else means kenshoo
 // could not run (pg_restore missing, deadline reached).
-func (pgDump) Restore(ctx context.Context, a Artifact, t Target) error {
-	if err := (pgDump{}).preflight(ctx, execStream, a, t); err != nil {
+func (p pgDump) Restore(ctx context.Context, a Artifact, t Target) error {
+	return p.restoreWith(ctx, execStream, execRunner, a, t)
+}
+
+// restoreWith is Restore with the command runners passed in, so a test can watch the phases
+// without running pg_restore.
+func (p pgDump) restoreWith(ctx context.Context, list listRunner, run commandRunner, a Artifact, t Target) error {
+	t.phase(PhasePreflight)
+	if err := p.preflight(ctx, list, a, t); err != nil {
 		return err
 	}
-	return (pgDump{}).restore(ctx, execRunner, a, t)
+	t.phase(PhaseRestore)
+	return p.restore(ctx, run, a, t)
 }
 
 // limitWriter refuses a write that would pass the size the store advertised for the object, so a

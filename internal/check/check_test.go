@@ -3,6 +3,7 @@ package check
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type fakeCheck struct {
@@ -20,7 +21,7 @@ func TestRunAllRunsEveryCheckAfterAFailure(t *testing.T) {
 		fakeCheck{"a", Fail},
 		fakeCheck{"b", Pass},
 	}
-	results := RunAll(context.Background(), nil, checks)
+	results := RunAll(context.Background(), nil, checks, time.Now)
 	if len(results) != 2 {
 		t.Fatalf("got %d results, want 2", len(results))
 	}

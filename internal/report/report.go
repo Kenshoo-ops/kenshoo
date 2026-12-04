@@ -56,6 +56,7 @@ type Report struct {
 	FinishedAt     Time    `json:"finished_at"`
 	Backup         *Backup `json:"backup,omitempty"`
 	Server         *Server `json:"server,omitempty"`
+	Steps          []Step  `json:"steps"`
 	Checks         []Check `json:"checks"`
 }
 
@@ -72,6 +73,23 @@ type Server struct {
 	Major int `json:"major"`
 }
 
+// The steps of a run, in the order they happen. A report lists only the steps that started.
+const (
+	StepFetch     = "fetch"
+	StepProvision = "provision"
+	StepPreflight = "preflight"
+	StepRestore   = "restore"
+	StepChecks    = "checks"
+)
+
+// Step is how long one step of the run took, in whole milliseconds. A step that failed or was
+// cut off (timeout, signal) is listed with the time up to that moment. Only restore measures
+// recovery time; the others measure kenshoo's own work around it.
+type Step struct {
+	Name       string `json:"name"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
 // Check is the outcome of one check. Value is the number the query returned, left out when the
 // check got none. Expect is the expectation exactly as configured.
 type Check struct {
@@ -79,6 +97,9 @@ type Check struct {
 	Status string `json:"status"`
 	Value  Number `json:"value,omitempty"`
 	Expect string `json:"expect"`
+	// DurationMS is how long the check took, in whole milliseconds, also for a check that failed
+	// or could not run.
+	DurationMS int64 `json:"duration_ms"`
 }
 
 // JSON returns the report as indented JSON with a trailing newline. It fails rather than write
@@ -86,6 +107,9 @@ type Check struct {
 func (r Report) JSON() ([]byte, error) {
 	if r.Checks == nil {
 		r.Checks = []Check{}
+	}
+	if r.Steps == nil {
+		r.Steps = []Step{}
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

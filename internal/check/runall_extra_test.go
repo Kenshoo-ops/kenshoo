@@ -16,7 +16,7 @@ func (s slowCheck) Run(ctx context.Context, q Querier) Result {
 
 func TestRunAllRecordsDuration(t *testing.T) {
 	const delay = 20 * time.Millisecond
-	results := RunAll(context.Background(), nil, []Check{slowCheck{delay}})
+	results := RunAll(context.Background(), nil, []Check{slowCheck{delay}}, time.Now)
 	if len(results) != 1 {
 		t.Fatalf("got %d results, want 1", len(results))
 	}

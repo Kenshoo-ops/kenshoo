@@ -168,15 +168,29 @@ Every run builds one report. By default it only exists inside kenshoo and the ou
   "finished_at": "2026-12-03T10:00:01.500Z",
   "backup": { "name": "app-2026-12-02.dump", "size_bytes": 4096, "last_modified": "2026-12-02T08:00:00.000Z", "age_seconds": 93600 },
   "server": { "major": 16 },
-  "checks": [{ "name": "users-not-empty", "status": "pass", "value": 123456789, "expect": "> 0" }]
+  "steps": [
+    { "name": "fetch", "duration_ms": 1500 },
+    { "name": "provision", "duration_ms": 300 },
+    { "name": "preflight", "duration_ms": 200 },
+    { "name": "restore", "duration_ms": 252000 },
+    { "name": "checks", "duration_ms": 40 }
+  ],
+  "checks": [{ "name": "users-not-empty", "status": "pass", "value": 123456789, "expect": "> 0", "duration_ms": 40 }]
 }
 ```
 
 - `state` is `verified`, `restore_failed`, `check_failed`, `no_backup`, or `error` when kenshoo could not judge. `exit_code` is the process exit code, so exits 2 and 3 (which have no verdict) are `error`.
 - `reason` appears only when there is one: `dump_newer_than_server`, `unreadable_archive`, `extension_unavailable`, `extension_needs_superuser`, `timeout`, `interrupted`, `usage` or `not_implemented`. Readers must ignore a reason they do not know; more may be added.
-- `backup` is left out when nothing was fetched, `server` before the database exists, and `checks` is always a list. A check's `value` is the exact number its query returned, so a large count is never rounded; it is left out when the check got no number. `last_modified` is the object's upload time.
+- `backup` is left out when nothing was fetched, `server` before the database exists, and `steps` and `checks` are always lists.
+- `steps` says how long each step took, in whole milliseconds, in the order they ran: `fetch`, `provision`, `preflight`, `restore`, `checks`. Only steps that started are listed, so a run that stopped early lists fewer. A step that failed, or was cut off by the timeout or a signal, is listed with the time up to that moment. Each check also has its own `duration_ms`. A check's `value` is the exact number its query returned, so a large count is never rounded; it is left out when the check got no number. `last_modified` is the object's upload time.
 - Times are UTC with exactly three fractional digits. The report holds names, sizes, times and counts, never row data, SQL, error text or a DSN.
 - `schema_version` changes only when a field is removed or renamed. Adding a field does not change it.
+
+### How long a restore takes
+
+A successful run prints one line, for example `restore took 4m12s` (milliseconds under a second). It is the `restore` step of the report: the time `pg_restore` needed to load this backup into an empty database. A restore that failed prints no such line, because it says nothing about recovery.
+
+Read it as a **lower bound** on recovering this backup, and only for the restore step. It was measured on the machine that ran kenshoo, with an empty database and an idle server, so a production server with other hardware or load can be slower. It also leaves out everything around the restore: noticing the failure, downloading the backup (the `fetch` step shows that part for this run), provisioning a server, and pointing the application at the new database. Use it to see how restore time grows with backup size, not as a recovery-time promise.
 
 ### What the restore runs as
 
