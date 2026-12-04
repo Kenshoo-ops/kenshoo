@@ -15,8 +15,7 @@ import (
 const (
 	// maxListLine bounds one line of `pg_restore --list` output. A longer line is skipped
 	// whole, so a hostile table name cannot grow memory.
-	maxListLine = 4096
-	// maxExtensions bounds how many EXTENSION entries are kept.
+	maxListLine   = 4096
 	maxExtensions = 256
 )
 

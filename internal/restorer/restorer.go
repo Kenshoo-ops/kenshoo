@@ -62,7 +62,6 @@ const (
 	PhaseRestore   = "restore"
 )
 
-// phase reports a phase change if the caller asked to hear about it.
 func (t Target) phase(name string) {
 	if t.Phase != nil {
 		t.Phase(name)

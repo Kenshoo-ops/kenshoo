@@ -57,7 +57,6 @@ func newName() (string, error) {
 	return namePrefix + hex.EncodeToString(b), nil
 }
 
-// withDatabase returns dsn with its database replaced by name.
 func withDatabase(dsn, name string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" {
@@ -239,7 +238,6 @@ func newPassword() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// withRole returns dsn with its user and password replaced. Everything else is kept.
 func withRole(dsn, role, password string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {

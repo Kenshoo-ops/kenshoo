@@ -454,7 +454,6 @@ func TestHumanUnits(t *testing.T) {
 	}
 }
 
-// resultsWorld is the healthy world with a results store configured.
 func resultsWorld() (*world, *spyStore) {
 	w := newWorld()
 	w.in.Config.Results = &config.Results{Storage: config.Storage{Bucket: "kenshoo-results", Prefix: "runs/"}}
