@@ -91,18 +91,6 @@ func TestPgDumpFetchOfAnObjectThatIsGoneIsAnError(t *testing.T) {
 	}
 }
 
-func TestPgDumpFetchDetectsTruncatedDownload(t *testing.T) {
-	store := storage.NewMemStore()
-	store.Put("app/a.dump", []byte("12345"), time.Now())
-	store.SetReportedSize("app/a.dump", 999) // the store claims a size the data does not match
-
-	a, err := pgDump{}.Fetch(context.Background(), store, listed(t, store, "app/"))
-	if err == nil {
-		a.Remove()
-		t.Fatal("expected an error when the size does not match")
-	}
-}
-
 func TestPgDumpFetchDownloadErrorLeavesNoTempFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("TMPDIR", tmpDir)
@@ -117,12 +105,6 @@ func TestPgDumpFetchDownloadErrorLeavesNoTempFile(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(tmpDir, "kenshoo-*.dump"))
 	if len(left) != 0 {
 		t.Errorf("temp files left behind: %v", left)
-	}
-}
-
-func TestArtifactRemoveEmpty(t *testing.T) {
-	if err := (Artifact{}).Remove(); err != nil {
-		t.Errorf("Remove on empty artifact: %v", err)
 	}
 }
 
@@ -142,5 +124,42 @@ func TestPgDumpFetchKeepsSizeAndUploadTime(t *testing.T) {
 	}
 	if !a.LastModified.Equal(uploaded) {
 		t.Errorf("LastModified = %v, want %v", a.LastModified, uploaded)
+	}
+}
+
+// The store's reported size is checked against what arrived, in both directions.
+func TestPgDumpFetchDetectsASizeMismatch(t *testing.T) {
+	for name, reported := range map[string]int64{
+		"truncated: fewer bytes than reported": 999,
+		"oversized: more bytes than reported":  2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := storage.NewMemStore()
+			store.Put("app/a.dump", []byte("12345"), time.Now())
+			store.SetReportedSize("app/a.dump", reported)
+
+			a, err := pgDump{}.Fetch(context.Background(), store, listed(t, store, "app/"))
+			if err == nil {
+				a.Remove()
+				t.Fatal("expected an error when the size does not match")
+			}
+		})
+	}
+}
+
+func TestArtifactRemove(t *testing.T) {
+	if err := (Artifact{}).Remove(); err != nil {
+		t.Errorf("Remove on an empty artifact: %v", err)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "kenshoo-*.dump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := (Artifact{Path: f.Name()}).Remove(); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(f.Name()); !os.IsNotExist(err) {
+		t.Errorf("file still exists after Remove (stat error: %v)", err)
 	}
 }
