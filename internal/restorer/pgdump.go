@@ -2,8 +2,10 @@ package restorer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 
@@ -32,30 +34,33 @@ func (pgDump) Fetch(ctx context.Context, store storage.Store, obj storage.Object
 	}
 	tmp := f.Name()
 
-	// From here on, any failure must remove the temp file.
+	// From here on, any failure must remove the temp file. If that fails too, a partial copy of
+	// the backup stays on disk, so the error says so and where.
+	discard := func(err error) (Artifact, error) {
+		if rmErr := os.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return Artifact{}, fmt.Errorf("%w; could not remove the partial download: %w", err, rmErr)
+		}
+		return Artifact{}, err
+	}
 	fail := func(format string, args ...any) (Artifact, error) {
 		f.Close()
-		os.Remove(tmp)
-		return Artifact{}, fmt.Errorf(format, args...)
+		return discard(fmt.Errorf(format, args...))
 	}
 
 	if err := store.Download(ctx, obj.Key, &limitWriter{w: f, left: obj.Size}); err != nil {
 		return fail("download %q: %w", obj.Key, err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return Artifact{}, fmt.Errorf("close temp file: %w", err)
+		return discard(fmt.Errorf("close temp file: %w", err))
 	}
 
 	// A download that is shorter or longer than the stored size is a corrupted copy.
 	info, err := os.Stat(tmp)
 	if err != nil {
-		os.Remove(tmp)
-		return Artifact{}, fmt.Errorf("stat temp file: %w", err)
+		return discard(fmt.Errorf("stat temp file: %w", err))
 	}
 	if info.Size() != obj.Size {
-		os.Remove(tmp)
-		return Artifact{}, fmt.Errorf("download %q: got %d bytes, expected %d", obj.Key, info.Size(), obj.Size)
+		return discard(fmt.Errorf("download %q: got %d bytes, expected %d", obj.Key, info.Size(), obj.Size))
 	}
 
 	return Artifact{Name: path.Base(obj.Key), Path: tmp, Size: obj.Size, LastModified: obj.LastModified}, nil
