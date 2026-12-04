@@ -27,7 +27,7 @@ With `--format json`, stdout carries only the document and nothing else. It is n
 {
   "kind": "doctor",
   "schema_version": 1,
-  "kenshoo_version": "0.2.1",
+  "kenshoo_version": "0.2.2",
   "started_at": "2026-12-04T12:00:00.000Z",
   "finished_at": "2026-12-04T12:00:01.250Z",
   "ok": false,

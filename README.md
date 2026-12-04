@@ -4,7 +4,7 @@
 
 kenshoo (from the Japanese 検証, *kenshō*, "verification") restores your latest database backup into a throwaway database, runs checks against the restored data, and reports whether the backup is really usable. A backup job that finishes with "success" only proves a file was written. kenshoo proves the file works.
 
-> **Status: early development, current release v0.2.1.** It verifies `pg_dump -Fc` backups from S3-compatible storage end to end and ships as a signed container image and a Helm chart. It has run on a k3d cluster with a self-hosted S3 store, not yet against a cloud object store. Metrics and alerts are not built yet.
+> **Status: early development, current release v0.2.2.** It verifies `pg_dump -Fc` backups from S3-compatible storage end to end and ships as a signed container image and a Helm chart. It has run on a k3d cluster with a self-hosted S3 store, not yet against a cloud object store. Metrics and alerts are not built yet.
 
 ## Why
 
