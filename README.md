@@ -38,6 +38,8 @@ source:
     bucket: db-backups
     prefix: my-app/
     suffix: .dump   # optional: only keys ending like this count as backups (skips .sha256 files)
+  max_age: 26h          # optional: fail if the newest backup is older than this
+  min_size_ratio: 0.8   # optional: fail if the newest backup is under 80% of the one before it
 target:
   engine: postgres
   version: "16"
@@ -135,6 +137,26 @@ Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
+### Checks on the backup itself
+
+Two optional checks look at the backup, not at the data in it. They cost no restore time: they read the bucket listing, so they know only the upload time and the size of each object.
+
+| Setting | Check | Fails when |
+|---|---|---|
+| `source.max_age` | `backup-age` | the newest backup was uploaded longer ago than this (`26h`, `90m`) |
+| `source.min_size_ratio` | `backup-size` | the newest backup is smaller than this fraction of the one before it (above 0, at most 1) |
+
+Both are off until you set them. They show up in the report like any other check, before your own checks (`backup-age` first), with `value` the age in seconds and the size in bytes. A failed one makes the run exit 6, the same as a failed data check, and the backup is still restored so that one report shows everything. If the restore itself fails, the exit code is 5 and these checks are not listed.
+
+- Durations use `h`, `m` and `s`. There is no day unit: write `24h`, not `1d`.
+- `backup-size` has nothing to compare with when the bucket holds a single backup. Its status is then `skip`: not a failure, and not a pass either.
+- `backup-age` and `backup-size` are reserved names: a check of your own cannot use them.
+- `backup-age` trusts the object's upload time, the one the store reports, so it measures when the backup was **uploaded**, not when the database was dumped. A clock on the store that runs ahead of kenshoo's gives an age of zero.
+- `backup-size` is a heuristic. A dump that shrinks 30% because someone deleted old rows is a false alarm; one that loses a table but barely changes in size is missed. It catches the dramatic cases, which are the common ones.
+- Two backups are compared only if both match your `prefix` and `suffix`. Use `suffix` to keep checksum and log files out of the comparison.
+
+kenshoo lists the bucket **once** per run. The newest object in that listing is what these checks judge and also what gets downloaded and restored. A backup uploaded while the run is going cannot make kenshoo judge one file and restore another. If the object is replaced or deleted between the listing and the download, the download notices (it is not the listed size, or it is gone) and the run ends with exit 1: kenshoo could not judge. A replacement of exactly the same size is not detected: the listing carries no checksum to compare with.
+
 ## Throwaway server and exit codes
 
 kenshoo restores into a database it creates itself on a throwaway PostgreSQL server and drops it afterwards. It never touches any other database. Set `KENSHOO_ADMIN_DSN` to that server (a superuser, or a role with `CREATEDB` and `CREATEROLE`); the server's major version must equal `target.version`.
@@ -147,7 +169,7 @@ kenshoo restores into a database it creates itself on a throwaway PostgreSQL ser
 | 3 | Restoring this backup type is not implemented yet |
 | 4 | The store holds no backup |
 | 5 | The backup could not be restored: the backup is bad |
-| 6 | Restored, but a data check failed: the backup is bad |
+| 6 | Restored, but a check failed (a data check, or `backup-age` or `backup-size`): the backup is bad |
 
 [`kenshoo doctor`](#checking-your-setup-kenshoo-doctor) uses only 0 (no check failed), 1 (a check failed) and 2 (bad usage).
 
@@ -181,6 +203,7 @@ Every run builds one report. By default it only exists inside kenshoo and the ou
 }
 ```
 
+- A check's `status` is `pass`, `fail`, `error` (it could not run) or `skip` (it had nothing to judge). Readers must ignore a status they do not know; more may be added.
 - `state` is `verified`, `restore_failed`, `check_failed`, `no_backup`, or `error` when kenshoo could not judge. `exit_code` is the process exit code, so exits 2 and 3 (which have no verdict) are `error`.
 - `reason` appears only when there is one: `dump_newer_than_server`, `unreadable_archive`, `extension_unavailable`, `extension_needs_superuser`, `timeout`, `interrupted`, `usage` or `not_implemented`. Readers must ignore a reason they do not know; more may be added.
 - `backup` is left out when nothing was fetched, `server` before the database exists, and `steps` and `checks` are always lists.
