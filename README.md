@@ -4,7 +4,7 @@
 
 kenshoo (from the Japanese 検証, *kenshō*, "verification") restores your latest database backup into a throwaway database, runs checks against the restored data, and reports whether the backup is really usable. A backup job that finishes with "success" only proves a file was written. kenshoo proves the file works.
 
-> **Status: early development, current release v0.1.1.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and reports through logs and the exit code. It ships as a signed container image and a Helm chart (CronJob). The restore is isolated: it runs as a one-off non-superuser database role, and the chart's NetworkPolicy lets the Pod reach only DNS and the object store (see [What the restore runs as](#what-the-restore-runs-as) and [Network isolation](#network-isolation)). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
+> **Status: early development, current release v0.1.1.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and built-in checks, judges the backup itself (its age and size), and reports through logs, the exit code and a JSON report. If you opt in, it also keeps a report of every run in a results store that `kenshoo history` reads, and `kenshoo doctor` checks your setup before the first run. It ships as a signed container image and a Helm chart (CronJob). The restore is isolated: it runs as a one-off non-superuser database role, and the chart's NetworkPolicy lets the Pod reach only DNS and the object store (see [What the restore runs as](#what-the-restore-runs-as) and [Network isolation](#network-isolation)). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -19,7 +19,7 @@ Each run is one short-lived job:
 3. Start an empty temporary PostgreSQL database.
 4. Restore the backup into it.
 5. Run the checks from the config: each one is a SQL query with an expected result.
-6. Report the result in the logs and the exit code (metrics and alerts are planned).
+6. Report the result in the logs, the exit code and a JSON report, and optionally keep that report in a results store (metrics and alerts are planned).
 7. Throw everything away.
 
 The main signal is **time since the last verified restore**: the number that tells you whether you could recover right now.
@@ -61,110 +61,6 @@ results:                        # optional: keep a report of every run (see belo
 limits:
   restore_timeout: 15m
 ```
-
-## Run it on Kubernetes
-
-The Helm chart in `deployments/helm` runs kenshoo as a CronJob. Each run is one Pod: the kenshoo container plus a PostgreSQL sidecar that is the throwaway server (loopback only, nothing to configure). The image is pinned by digest and signed by the build pipeline.
-
-Minimum values (everything else has a default):
-
-```yaml
-credentialsSecret: kenshoo-s3   # existing Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-config:
-  source:
-    storage:
-      bucket: db-backups
-      region: <region>
-      prefix: my-app/
-      # endpoint: http://store.example.svc:3900   # for a self-hosted S3-compatible store
-  checks:
-    - name: users-not-empty
-      sql: "SELECT count(*) FROM users"
-      expect: "> 0"
-networkPolicy:
-  objectStore:   # required: where the object store is, see "Network isolation"
-    to:
-      - ipBlock: {cidr: 203.0.113.0/24}
-    ports:
-      - {port: 443, protocol: TCP}
-```
-
-From a clone of this repository:
-
-```sh
-helm install kenshoo deployments/helm -f my-values.yaml
-```
-
-To keep a report of every run ([the results store](#keeping-a-report-of-every-run-the-results-store)), add three things. The chart refuses to render if any is missing, so a typo cannot turn into a failed run every night:
-
-```yaml
-resultsCredentialsSecret: kenshoo-results   # a different Secret from credentialsSecret, with KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY
-config:
-  results:
-    storage:
-      type: s3
-      bucket: kenshoo-results
-      region: <region>
-      prefix: my-app/runs/
-networkPolicy:
-  resultsStore:   # the policy must let the run reach the results store; name it even if it is the same server as objectStore
-    to:
-      - ipBlock: {cidr: 198.51.100.0/24}
-    ports:
-      - {port: 443, protocol: TCP}
-```
-
-The results Secret is refused when it is the same Secret as `credentialsSecret`, and when it is set without `config.results`.
-
-## Scope
-
-**Version 1:**
-- PostgreSQL backups made with `pg_dump -Fc` (custom format), stored in S3-compatible object storage
-- Config-driven checks
-- Results in logs and the exit code; Prometheus metrics and Telegram alerts come next
-- Runs as a Kubernetes CronJob
-
-**Later:** point-in-time recovery (WAL-G, pgBackRest), other database engines, other storage backends, a Kubernetes operator.
-
-kenshoo only *verifies* backups. It does not take or manage them.
-
-## Part of a larger project
-
-kenshoo is one of four repositories in the [Kenshoo-ops](https://github.com/Kenshoo-ops) organization:
-
-| Repository | Purpose |
-|---|---|
-| **kenshoo** (this repo) | The verifier, written in Go |
-| [kenshoo-platform](https://github.com/Kenshoo-ops/kenshoo-platform) | Infrastructure and GitOps: Terraform, Argo CD, Kyverno policies, Prometheus. Runs on a local k3d cluster today |
-| [kenshoo-workflows](https://github.com/Kenshoo-ops/kenshoo-workflows) | Reusable CI pipeline that builds, scans, signs and attests the images |
-| [sample-app](https://github.com/Kenshoo-ops/sample-app) | A tiny app used to test the pipeline and the admission policy |
-
-The pipeline signs the image, the cluster refuses anything unsigned, and the verifier runs on that cluster. A tool that reads production backups should itself be deployed safely.
-
-## Roadmap
-
-- [x] Verifier skeleton: configuration, `Store`, `Querier`, `Check` and `Restorer` interfaces, state logic, unit tests
-- [x] `pg_dump` fetch step with an in-memory store
-- [x] S3-compatible store
-- [x] `pg_restore` restore step
-- [x] Postgres query layer, built-in checks and custom SQL checks
-- [ ] Prometheus metrics and Telegram alerts
-- [x] Signed container image and Helm chart
-- [x] Run it in the cluster with a real backup (Argo CD Application)
-- [x] Restore isolation: a one-off non-superuser role and a NetworkPolicy ([ADR-0005](https://github.com/Kenshoo-ops/kenshoo-platform/blob/main/docs/adr/0005-restore-isolation-role-and-network.md))
-- [ ] Additional restorers (WAL-G, pgBackRest)
-
-## Contributing
-
-The project is just getting started. Issues and ideas are welcome. Please open an issue before starting a large change, so we can agree on the approach first. All changes go through pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md) for how to build and test.
-
-## Security
-
-Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE).
 
 ### Keeping a report of every run: the results store
 
@@ -229,19 +125,75 @@ Both are off until you set them. They show up in the report like any other check
 
 kenshoo lists the bucket **once** per run. The newest object in that listing is what these checks judge and also what gets downloaded and restored. A backup uploaded while the run is going cannot make kenshoo judge one file and restore another. If the object is replaced or deleted between the listing and the download, the download notices (it is not the listed size, or it is gone) and the run ends with exit 1: kenshoo could not judge. A replacement of exactly the same size is not detected: the listing carries no checksum to compare with.
 
+## Run it on Kubernetes
+
+The Helm chart in `deployments/helm` runs kenshoo as a CronJob. Each run is one Pod: the kenshoo container plus a PostgreSQL sidecar that is the throwaway server (loopback only, nothing to configure). The image is pinned by digest and signed by the build pipeline.
+
+Minimum values (everything else has a default):
+
+```yaml
+credentialsSecret: kenshoo-s3   # existing Secret with AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+config:
+  source:
+    storage:
+      bucket: db-backups
+      region: <region>
+      prefix: my-app/
+      # endpoint: http://store.example.svc:3900   # for a self-hosted S3-compatible store
+  checks:
+    - name: users-not-empty
+      sql: "SELECT count(*) FROM users"
+      expect: "> 0"
+networkPolicy:
+  objectStore:   # required: where the object store is, see "Network isolation"
+    to:
+      - ipBlock: {cidr: 203.0.113.0/24}
+    ports:
+      - {port: 443, protocol: TCP}
+```
+
+From a clone of this repository:
+
+```sh
+helm install kenshoo deployments/helm -f my-values.yaml
+```
+
+To keep a report of every run ([the results store](#keeping-a-report-of-every-run-the-results-store)), add three things. The chart refuses to render if any is missing, so a typo cannot turn into a failed run every night:
+
+```yaml
+resultsCredentialsSecret: kenshoo-results   # a different Secret from credentialsSecret, with KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY
+config:
+  results:
+    storage:
+      type: s3
+      bucket: kenshoo-results
+      region: <region>
+      prefix: my-app/runs/
+networkPolicy:
+  resultsStore:   # the policy must let the run reach the results store; name it even if it is the same server as objectStore
+    to:
+      - ipBlock: {cidr: 198.51.100.0/24}
+    ports:
+      - {port: 443, protocol: TCP}
+```
+
+The results Secret is refused when it is the same Secret as `credentialsSecret`, and when it is set without `config.results`.
+
 ## Throwaway server and exit codes
 
 kenshoo restores into a database it creates itself on a throwaway PostgreSQL server and drops it afterwards. It never touches any other database. Set `KENSHOO_ADMIN_DSN` to that server (a superuser, or a role with `CREATEDB` and `CREATEROLE`); the server's major version must equal `target.version`.
 
-| Exit code | Meaning |
-|---|---|
-| 0 | Verified: restored and every check passed |
-| 1 | kenshoo itself failed (configuration, storage, database, timeout), or this environment cannot restore this backup (see [Backups this environment cannot restore](#backups-this-environment-cannot-restore)): it could not judge the backup |
-| 2 | Bad usage, for example `KENSHOO_ADMIN_DSN` is not set, or a stray word after the flags |
-| 3 | Restoring this backup type is not implemented yet |
-| 4 | The store holds no backup |
-| 5 | The backup could not be restored: the backup is bad |
-| 6 | Restored, but a check failed (a data check, or `backup-age` or `backup-size`): the backup is bad |
+| Exit code | Meaning | `reason` in the JSON report |
+|---|---|---|
+| 0 | Verified: restored and every check passed | none |
+| 1 | kenshoo itself failed (configuration, storage, database, timeout), or this environment cannot restore this backup (see [Backups this environment cannot restore](#backups-this-environment-cannot-restore)): it could not judge the backup | `timeout`, `interrupted`, `dump_newer_than_server`, `extension_unavailable`, `extension_needs_superuser`, or none |
+| 2 | Bad usage, for example `KENSHOO_ADMIN_DSN` is not set, or a stray word after the flags | `usage` |
+| 3 | Restoring this backup type is not implemented yet | `not_implemented` |
+| 4 | The store holds no backup | none |
+| 5 | The backup could not be restored: the backup is bad | `unreadable_archive`, or none |
+| 6 | Restored, but a check failed (a data check, or `backup-age` or `backup-size`): the backup is bad | none |
+
+Exit 1 is the one to read twice: it means "could not judge", never "the backup is bad". The `reason` tells a person or a program which kind of "could not judge" it was, without parsing log lines (see [Machine-readable output](#machine-readable-output)). A run that failed for another cause (a wrong password, an unreachable store) is exit 1 with no `reason`.
 
 [`kenshoo doctor`](#checking-your-setup-kenshoo-doctor) uses only 0 (no check failed), 1 (a check failed) and 2 (bad usage). [`kenshoo history`](#keeping-a-report-of-every-run-the-results-store) uses 0 (read), 1 (could not read) and 2 (bad usage).
 
@@ -369,7 +321,7 @@ By default a failed restore reports only `pg_restore`'s exit status, because its
 
 ### Client tools
 
-kenshoo runs `pg_restore`, so it must be on `PATH`. Use a client with the same major version as the throwaway server and the server that produced the dump. A newer `pg_dump` can write statements an older server rejects (`pg_dump` 18 writes `SET transaction_timeout`, which a 16 server refuses), and `pg_restore` then fails.
+kenshoo runs `pg_restore`, so it must be on `PATH`. Use a client with the same major version as the throwaway server and the server that produced the dump. A newer `pg_dump` can write statements an older server rejects (`pg_dump` 18 writes `SET transaction_timeout`, which a 16 server refuses), and `pg_restore` then fails. [`kenshoo doctor`](#checking-your-setup-kenshoo-doctor) compares the client's major version with the server's before the first run.
 
 ### Backups this environment cannot restore
 
@@ -387,3 +339,56 @@ Notes:
 - An extension that is already installed in the throwaway server (for example from `template1`) is accepted, whether or not it is trusted. The restore passes `--no-comments`, because the one-off role does not own such an extension and could not set its description. Comments are descriptions only; no data is skipped.
 - The archive does not record extension versions, so an extension that is present but older than the one the backup used cannot be detected.
 - If `pg_restore` still fails after a clean check, the run exits 5, now with more confidence that the backup is the problem.
+
+## Scope
+
+**Version 1:**
+- PostgreSQL backups made with `pg_dump -Fc` (custom format), stored in S3-compatible object storage
+- Config-driven checks, built-in checks and checks on the backup itself
+- Results in logs, the exit code and a JSON report, with an optional results store and `kenshoo history`; Prometheus metrics and Telegram alerts come next
+- Runs as a Kubernetes CronJob
+
+**Later:** point-in-time recovery (WAL-G, pgBackRest), other database engines, other storage backends, a Kubernetes operator.
+
+kenshoo only *verifies* backups. It does not take or manage them.
+
+## Part of a larger project
+
+kenshoo is one of four repositories in the [Kenshoo-ops](https://github.com/Kenshoo-ops) organization:
+
+| Repository | Purpose |
+|---|---|
+| **kenshoo** (this repo) | The verifier, written in Go |
+| [kenshoo-platform](https://github.com/Kenshoo-ops/kenshoo-platform) | Infrastructure and GitOps: Terraform, Argo CD, Kyverno policies, Prometheus. Runs on a local k3d cluster today |
+| [kenshoo-workflows](https://github.com/Kenshoo-ops/kenshoo-workflows) | Reusable CI pipeline that builds, scans, signs and attests the images |
+| [sample-app](https://github.com/Kenshoo-ops/sample-app) | A tiny app used to test the pipeline and the admission policy |
+
+The pipeline signs the image, the cluster refuses anything unsigned, and the verifier runs on that cluster. A tool that reads production backups should itself be deployed safely.
+
+## Roadmap
+
+- [x] Verifier skeleton: configuration, `Store`, `Querier`, `Check` and `Restorer` interfaces, state logic, unit tests
+- [x] `pg_dump` fetch step with an in-memory store
+- [x] S3-compatible store
+- [x] `pg_restore` restore step
+- [x] Postgres query layer, built-in checks and custom SQL checks
+- [x] Structured JSON report with a versioned schema, and `kenshoo doctor` to check a setup
+- [x] Checks on the backup itself (`backup-age`, `backup-size`) and built-in checks
+- [x] An opt-in results store and `kenshoo history`
+- [ ] Prometheus metrics and Telegram alerts
+- [x] Signed container image and Helm chart
+- [x] Run it in the cluster with a real backup (Argo CD Application)
+- [x] Restore isolation: a one-off non-superuser role and a NetworkPolicy ([ADR-0005](https://github.com/Kenshoo-ops/kenshoo-platform/blob/main/docs/adr/0005-restore-isolation-role-and-network.md))
+- [ ] Additional restorers (WAL-G, pgBackRest)
+
+## Contributing
+
+The project is just getting started. Issues and ideas are welcome. Please open an issue before starting a large change, so we can agree on the approach first. All changes go through pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md) for how to build and test.
+
+## Security
+
+Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
