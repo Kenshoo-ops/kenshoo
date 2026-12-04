@@ -72,6 +72,20 @@ func (m *MemStore) Latest(ctx context.Context, prefix, suffix string) (Object, e
 	return best, nil
 }
 
+// Recent summarizes the objects whose key starts with prefix and ends with suffix.
+func (m *MemStore) Recent(ctx context.Context, prefix, suffix string, n int) (Listing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var l Listing
+	for _, o := range m.objects {
+		if strings.HasPrefix(o.obj.Key, prefix) && strings.HasSuffix(o.obj.Key, suffix) {
+			l.add(o.obj, n)
+		}
+	}
+	return l, nil
+}
+
 // Download writes the object's data to dst.
 func (m *MemStore) Download(ctx context.Context, key string, dst io.Writer) error {
 	if m.DownloadErr != nil {
