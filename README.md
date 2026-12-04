@@ -4,7 +4,7 @@
 
 kenshoo (from the Japanese 検証, *kenshō*, "verification") restores your latest database backup into a throwaway database, runs checks against the restored data, and reports whether the backup is really usable. A backup job that finishes with "success" only proves a file was written. kenshoo proves the file works.
 
-> **Status: early development, current release v0.1.1.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and built-in checks, judges the backup itself (its age and size), and reports through logs, the exit code and a JSON report. If you opt in, it also keeps a report of every run in a results store that `kenshoo history` reads, and `kenshoo doctor` checks your setup before the first run. It ships as a signed container image and a Helm chart (CronJob). The restore is isolated: it runs as a one-off non-superuser database role, and the chart's NetworkPolicy lets the Pod reach only DNS and the object store (see [What the restore runs as](#what-the-restore-runs-as) and [Network isolation](#network-isolation)). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
+> **Status: early development, current release v0.2.0.** kenshoo verifies a real backup end to end: it fetches the newest `pg_dump -Fc` (custom format) dump from S3-compatible storage, restores it into a throwaway database, runs your SQL checks and built-in checks, judges the backup itself (its age and size), and reports through logs, the exit code and a JSON report. If you opt in, it also keeps a report of every run in a results store that `kenshoo history` reads, and `kenshoo doctor` checks your setup before the first run. It ships as a signed container image and a Helm chart (CronJob). The restore is isolated: it runs as a one-off non-superuser database role, and the chart's NetworkPolicy lets the Pod reach only DNS and the object store (see [What the restore runs as](#what-the-restore-runs-as) and [Network isolation](#network-isolation)). It has been run on a local k3d cluster deployed by Argo CD: Kyverno admitted only the signed image, a good backup came out `verified` (exit 0) and a corrupt one made it exit 5. That run used a self-hosted S3 store (Garage); it has not been tried against a cloud object store yet. Prometheus metrics and alerts are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -85,7 +85,7 @@ The text output has one line per run: when it started, its state, the exit code,
 {
   "kind": "history",
   "schema_version": 1,
-  "kenshoo_version": "v0.2.0",
+  "kenshoo_version": "0.2.0",
   "reports": [ { "schema_version": 1, "state": "verified", "...": "the stored report, as it was written" } ]
 }
 ```
@@ -209,7 +209,7 @@ Every run builds one report. By default it only exists inside kenshoo and the ou
 ```json
 {
   "schema_version": 1,
-  "kenshoo_version": "v0.2.0",
+  "kenshoo_version": "0.2.0",
   "state": "verified",
   "exit_code": 0,
   "started_at": "2026-12-03T10:00:00.000Z",
@@ -270,7 +270,7 @@ With `--format json`, stdout carries only the document and nothing else. It is n
 {
   "kind": "doctor",
   "schema_version": 1,
-  "kenshoo_version": "v0.2.0",
+  "kenshoo_version": "0.2.0",
   "started_at": "2026-12-04T12:00:00.000Z",
   "finished_at": "2026-12-04T12:00:01.250Z",
   "ok": false,
