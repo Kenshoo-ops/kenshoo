@@ -1,0 +1,7 @@
+ok   config          configuration is valid
+ok   admin_db        connected; the role is a superuser
+ok   server_version  PostgreSQL 16, as target.version says
+ok   pg_restore      pg_restore 16 matches the server
+ok   bucket          2 objects under prefix "app/"; newest is "app/new.dump", 1000 B, 3h 12m old
+ok   disk            1.0 GiB free in "/tmp", needs 1.2 KiB; this covers the temp directory only, not the database volume the restore writes to
+result: ok

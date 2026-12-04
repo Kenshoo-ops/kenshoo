@@ -98,6 +98,30 @@ func (s *S3Store) Latest(ctx context.Context, prefix, suffix string) (Object, er
 	return best, nil
 }
 
+// Recent walks every page of the listing like Latest does, skipping the same folder
+// placeholders, and keeps the count and the n newest matching objects.
+func (s *S3Store) Recent(ctx context.Context, prefix, suffix string, n int) (Listing, error) {
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(prefix),
+	})
+
+	var l Listing
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return Listing{}, fmt.Errorf("list objects under %q: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			if o.Key == nil || o.LastModified == nil || strings.HasSuffix(*o.Key, "/") || !strings.HasSuffix(*o.Key, suffix) {
+				continue
+			}
+			l.add(Object{Key: *o.Key, Size: aws.ToInt64(o.Size), LastModified: *o.LastModified}, n)
+		}
+	}
+	return l, nil
+}
+
 // Download streams the object with the given key into dst.
 func (s *S3Store) Download(ctx context.Context, key string, dst io.Writer) error {
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{

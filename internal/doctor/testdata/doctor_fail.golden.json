@@ -1,0 +1,47 @@
+{
+  "kind": "doctor",
+  "schema_version": 1,
+  "kenshoo_version": "v0.2.0",
+  "started_at": "2026-12-04T12:00:00.000Z",
+  "finished_at": "2026-12-04T12:00:01.250Z",
+  "ok": false,
+  "exit_code": 1,
+  "checks": [
+    {
+      "name": "config",
+      "status": "ok",
+      "detail": "configuration is valid",
+      "fix": ""
+    },
+    {
+      "name": "admin_db",
+      "status": "fail",
+      "detail": "connected, but the role cannot create the throwaway database and role: it lacks CREATEROLE",
+      "fix": "use a superuser, or grant what is missing, for example ALTER ROLE <your admin role> CREATEDB CREATEROLE"
+    },
+    {
+      "name": "server_version",
+      "status": "ok",
+      "detail": "PostgreSQL 16, as target.version says",
+      "fix": ""
+    },
+    {
+      "name": "pg_restore",
+      "status": "ok",
+      "detail": "pg_restore 16 matches the server",
+      "fix": ""
+    },
+    {
+      "name": "bucket",
+      "status": "warn",
+      "detail": "the bucket is reachable but holds no backup under prefix \"app/\"",
+      "fix": "run your backup job once, or check source.storage.prefix and suffix; kenshoo exits 4 until a backup exists"
+    },
+    {
+      "name": "disk",
+      "status": "skip",
+      "detail": "skipped: there is no backup to size",
+      "fix": ""
+    }
+  ]
+}
