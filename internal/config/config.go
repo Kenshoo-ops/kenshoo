@@ -23,6 +23,14 @@ type Config struct {
 	Target Target  `yaml:"target"`
 	Checks []Check `yaml:"checks"`
 	Limits Limits  `yaml:"limits"`
+	// Results, when set, says where each run's report is written. It is optional.
+	Results *Results `yaml:"results"`
+}
+
+// Results is the optional place that keeps the report of every run. It is a different location
+// from the backups, reached with different credentials.
+type Results struct {
+	Storage Storage `yaml:"storage"`
 }
 
 // Source says where the backup comes from and in which format.
@@ -126,6 +134,9 @@ func (c *Config) Validate() error {
 	if r := c.Source.MinSizeRatio; r != 0 && !(r > 0 && r <= 1) {
 		add("source.min_size_ratio must be above 0 and at most 1, for example 0.8 (got %v)", r)
 	}
+	if c.Results != nil {
+		c.validateResults(add)
+	}
 	if c.Target.Engine != "postgres" {
 		add("target.engine must be %q (got %q)", "postgres", c.Target.Engine)
 	}
@@ -191,4 +202,28 @@ func durationHint(err error) string {
 		return " (a duration is a number with a unit, such as 90m or 24h; there is no day unit, so write 24h, not 1d)"
 	}
 	return ""
+}
+
+// validateResults checks the results block. Beyond the fields a store needs, it refuses a results
+// location that is the backup location or sits inside it (or the other way round): reports must
+// never be written next to the backups, and the two get different credentials for that reason.
+func (c *Config) validateResults(add func(format string, args ...any)) {
+	r, src := c.Results.Storage, c.Source.Storage
+	if r.Type != "s3" {
+		add("results.storage.type must be %q (got %q)", "s3", r.Type)
+	}
+	if r.Bucket == "" {
+		add("results.storage.bucket is required")
+	}
+	if r.Region == "" {
+		add("results.storage.region is required")
+	}
+	if r.Suffix != "" {
+		add("results.storage.suffix is not used: reports are always named .json")
+	}
+	if r.Bucket != "" && r.Bucket == src.Bucket &&
+		strings.TrimRight(r.Endpoint, "/") == strings.TrimRight(src.Endpoint, "/") &&
+		(strings.HasPrefix(r.Prefix, src.Prefix) || strings.HasPrefix(src.Prefix, r.Prefix)) {
+		add("results.storage must not be the backup location or inside it: bucket %q with prefix %q overlaps source.storage prefix %q; use another bucket, or a prefix that neither contains nor is contained by the backup prefix", r.Bucket, r.Prefix, src.Prefix)
+	}
 }

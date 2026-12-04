@@ -211,3 +211,79 @@ func TestTwoBuiltinsWithDifferentNamesAndIgnoreListsLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// withResults adds a results block to validYAML.
+func withResults(block string) string { return validYAML + "results:\n" + block }
+
+const goodResults = "  storage:\n    type: s3\n    bucket: kenshoo-results\n    region: af-casablanca-1\n    prefix: runs/\n"
+
+func TestResultsAreOptionalAndLoad(t *testing.T) {
+	cfg, err := Load(writeYAML(t, validYAML))
+	if err != nil || cfg.Results != nil {
+		t.Fatalf("no results block: err = %v, Results = %+v, want nil", err, cfg.Results)
+	}
+	cfg, err = Load(writeYAML(t, withResults(goodResults)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Results == nil || cfg.Results.Storage.Bucket != "kenshoo-results" || cfg.Results.Storage.Prefix != "runs/" {
+		t.Errorf("Results = %+v", cfg.Results)
+	}
+}
+
+func TestResultsRejectBadBlocks(t *testing.T) {
+	tests := []struct{ name, block, want string }{
+		{"no type", "  storage:\n    bucket: b\n    region: r\n", "results.storage.type"},
+		{"no bucket", "  storage:\n    type: s3\n    region: r\n", "results.storage.bucket is required"},
+		{"no region", "  storage:\n    type: s3\n    bucket: b\n", "results.storage.region is required"},
+		{"a suffix", "  storage:\n    type: s3\n    bucket: b\n    region: r\n    suffix: .json\n", "suffix is not used"},
+		{"a typo", goodResults + "  stoarge: {}\n", "stoarge"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeYAML(t, withResults(tt.block)))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// Reports must never land next to the backups. validYAML's backups are in bucket "backups" with no prefix.
+func TestResultsMayNotOverlapTheBackupLocation(t *testing.T) {
+	src := func(prefix string) string {
+		y := strings.Replace(validYAML, "    region: af-casablanca-1\n", "    region: af-casablanca-1\n    prefix: "+prefix+"\n", 1)
+		return y
+	}
+	res := func(bucket, prefix, endpoint string) string {
+		b := "  storage:\n    type: s3\n    bucket: " + bucket + "\n    region: af-casablanca-1\n    prefix: " + prefix + "\n"
+		if endpoint != "" {
+			b += "    endpoint: " + endpoint + "\n"
+		}
+		return b
+	}
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr bool
+	}{
+		{"another bucket", src("db/") + "results:\n" + res("other", "db/", ""), false},
+		{"same bucket, sibling prefixes", src("db/") + "results:\n" + res("backups", "runs/", ""), false},
+		{"same bucket and prefix", src("db/") + "results:\n" + res("backups", "db/", ""), true},
+		{"results inside the backup prefix", src("db/") + "results:\n" + res("backups", "db/runs/", ""), true},
+		{"backups inside the results prefix", src("db/runs/") + "results:\n" + res("backups", "db/", ""), true},
+		{"results at the bucket root, backups under a prefix", src("db/") + "results:\n" + res("backups", `""`, ""), true},
+		{"same bucket name on another endpoint is another bucket", src("db/") + "results:\n" + res("backups", "db/", "https://other.example"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeYAML(t, tt.yaml))
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "must not be the backup location")) {
+				t.Errorf("error = %v, want an overlap error", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}

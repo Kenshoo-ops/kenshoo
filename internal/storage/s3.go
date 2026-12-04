@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -21,6 +23,11 @@ type S3Options struct {
 	// Region is needed to sign requests. For OCI use the region identifier, for example af-casablanca-1.
 	Region string
 	Bucket string
+	// AccessKeyID and SecretAccessKey, when both are set, are the credentials of this store.
+	// Left empty, the store uses the standard AWS environment. The results store sets them so it
+	// can never fall back to the backup credentials.
+	AccessKeyID     string
+	SecretAccessKey string
 }
 
 // S3Store is a Store backed by an S3-compatible bucket.
@@ -29,7 +36,10 @@ type S3Store struct {
 	bucket string
 }
 
-var _ Store = (*S3Store)(nil)
+var (
+	_ Store        = (*S3Store)(nil)
+	_ ResultsStore = (*S3Store)(nil)
+)
 
 // NewS3Store builds a client for the bucket. It does not contact the network.
 func NewS3Store(ctx context.Context, opts S3Options) (*S3Store, error) {
@@ -44,7 +54,14 @@ func NewS3Store(ctx context.Context, opts S3Options) (*S3Store, error) {
 		return nil, fmt.Errorf("s3 store: %w", err)
 	}
 
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(opts.Region))
+	loadOpts := []func(*config.LoadOptions) error{config.WithRegion(opts.Region)}
+	if opts.AccessKeyID != "" || opts.SecretAccessKey != "" {
+		if opts.AccessKeyID == "" || opts.SecretAccessKey == "" {
+			return nil, errors.New("s3 store: set both the access key id and the secret access key, or neither")
+		}
+		loadOpts = append(loadOpts, config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(opts.AccessKeyID, opts.SecretAccessKey, "")))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("s3 store: load AWS config: %w", err)
 	}
@@ -120,6 +137,21 @@ func (s *S3Store) Recent(ctx context.Context, prefix, suffix string, n int) (Lis
 		}
 	}
 	return l, nil
+}
+
+// PutObject stores data under key as JSON. The results store is the only caller; the backup
+// store is never asked to write.
+func (s *S3Store) PutObject(ctx context.Context, key string, data []byte) error {
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String("application/json"),
+	})
+	if err != nil {
+		return fmt.Errorf("put object %q: %w", key, err)
+	}
+	return nil
 }
 
 // Download streams the object with the given key into dst.
