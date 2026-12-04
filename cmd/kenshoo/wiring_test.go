@@ -88,6 +88,7 @@ type harness struct {
 	cfg          string
 	noAdminDSN   bool
 	debugRestore bool
+	args         []string       // flags added after --config, for example --format json
 	rep          *report.Report // the report of the last run; nil when the run had none
 	now          func() time.Time
 }
@@ -131,7 +132,7 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 		},
 	}
 	var out, errOut bytes.Buffer
-	code, h.rep = runReport(ctx, []string{"--config", path}, &out, &errOut, d)
+	code, h.rep = runReport(ctx, append([]string{"--config", path}, h.args...), &out, &errOut, d)
 	h.checkReportInvariants(t, code)
 	if all := out.String() + errOut.String(); strings.Contains(all, "hunter2") {
 		t.Errorf("output leaks a DSN password:\n%s", all)

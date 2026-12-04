@@ -149,6 +149,35 @@ kenshoo restores into a database it creates itself on a throwaway PostgreSQL ser
 | 5 | The backup could not be restored: the backup is bad |
 | 6 | Restored, but a data check failed: the backup is bad |
 
+### Machine-readable output
+
+Every run builds one report. By default it only exists inside kenshoo and the output is the same as ever. Two flags let a program read it:
+
+- `--format json` prints the report on stdout and **nothing else**, so it can be piped straight into `jq`. The progress lines that normally go to stdout go to stderr instead.
+- `--report <path>` also writes the report to a file, with or without `--format json`. The file is created with mode `0600`. A symbolic link, a device or a named pipe is refused, and an existing regular file is replaced. If the file cannot be written, kenshoo prints a warning and the exit code is unchanged: losing the report never changes what the run found.
+
+`--version`, `--validate` and a flag error have no report and always answer in plain text. Every other run has one, even a run that ends early, so a timeout or a missing `KENSHOO_ADMIN_DSN` still produces JSON.
+
+```json
+{
+  "schema_version": 1,
+  "kenshoo_version": "v0.2.0",
+  "state": "verified",
+  "exit_code": 0,
+  "started_at": "2026-12-03T10:00:00.000Z",
+  "finished_at": "2026-12-03T10:00:01.500Z",
+  "backup": { "name": "app-2026-12-02.dump", "size_bytes": 4096, "last_modified": "2026-12-02T08:00:00.000Z", "age_seconds": 93600 },
+  "server": { "major": 16 },
+  "checks": [{ "name": "users-not-empty", "status": "pass", "value": 123456789, "expect": "> 0" }]
+}
+```
+
+- `state` is `verified`, `restore_failed`, `check_failed`, `no_backup`, or `error` when kenshoo could not judge. `exit_code` is the process exit code, so exits 2 and 3 (which have no verdict) are `error`.
+- `reason` appears only when there is one: `dump_newer_than_server`, `unreadable_archive`, `extension_unavailable`, `extension_needs_superuser`, `timeout`, `interrupted`, `usage` or `not_implemented`. Readers must ignore a reason they do not know; more may be added.
+- `backup` is left out when nothing was fetched, `server` before the database exists, and `checks` is always a list. A check's `value` is the exact number its query returned, so a large count is never rounded; it is left out when the check got no number. `last_modified` is the object's upload time.
+- Times are UTC with exactly three fractional digits. The report holds names, sizes, times and counts, never row data, SQL, error text or a DSN.
+- `schema_version` changes only when a field is removed or renamed. Adding a field does not change it.
+
 ### What the restore runs as
 
 A backup is code: `pg_restore` replays SQL. So for each run kenshoo creates a one-off role (`NOSUPERUSER`, owning only the throwaway database), restores and runs the checks as that role, then drops the database and the role. A hostile dump therefore cannot run programs or read files on the server. The price: a dump that creates an extension that is not marked trusted (such as `postgis`) cannot be restored by that role, unless the extension is already installed in the throwaway server's `template1`. kenshoo detects this before restoring and exits 1 with a reason, not 5.
