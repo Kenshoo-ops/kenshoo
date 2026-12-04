@@ -155,6 +155,15 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d dep
 	return code
 }
 
+// parseExit maps a flag parse error to an exit code. The flag package has already printed the
+// usage to stderr; asking for help with -h or --help is not a usage error, so it exits 0.
+func parseExit(err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	return exitUsage
+}
+
 // runReport runs kenshoo and returns the exit code with the run's report. The report is nil when
 // no run took place: a flag error, --version and --validate answer a question about kenshoo,
 // not about a backup. Every other run has a report, even one that ends early. Exits 2 and 3
@@ -168,7 +177,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	format := fs.String("format", formatText, "output format: text, or json (stdout carries only the report, progress goes to stderr)")
 	reportPath := fs.String("report", "", "also write the JSON report to this file (created with mode 0600)")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage, nil
+		return parseExit(err), nil
 	}
 	if *format != formatText && *format != formatJSON {
 		fmt.Fprintf(stderr, "error: --format must be %s or %s, not %q\n", formatText, formatJSON, *format)
