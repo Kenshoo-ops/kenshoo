@@ -95,6 +95,27 @@ From a clone of this repository:
 helm install kenshoo deployments/helm -f my-values.yaml
 ```
 
+To keep a report of every run ([the results store](#keeping-a-report-of-every-run-the-results-store)), add three things. The chart refuses to render if any is missing, so a typo cannot turn into a failed run every night:
+
+```yaml
+resultsCredentialsSecret: kenshoo-results   # a different Secret from credentialsSecret, with KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY
+config:
+  results:
+    storage:
+      type: s3
+      bucket: kenshoo-results
+      region: <region>
+      prefix: my-app/runs/
+networkPolicy:
+  resultsStore:   # the policy must let the run reach the results store; name it even if it is the same server as objectStore
+    to:
+      - ipBlock: {cidr: 198.51.100.0/24}
+    ports:
+      - {port: 443, protocol: TCP}
+```
+
+The results Secret is refused when it is the same Secret as `credentialsSecret`, and when it is set without `config.results`.
+
 ## Scope
 
 **Version 1:**
