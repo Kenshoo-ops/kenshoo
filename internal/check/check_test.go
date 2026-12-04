@@ -40,6 +40,11 @@ func TestAllPassed(t *testing.T) {
 		{"one fails", []Result{{Status: Pass}, {Status: Fail}}, false},
 		{"one errors", []Result{{Status: Error}}, false},
 		{"empty is not a pass", nil, false},
+		{"a skip does not fail the run", []Result{{Status: Pass}, {Status: Skip}}, true},
+		{"a skip does not hide a failure", []Result{{Status: Skip}, {Status: Fail}}, false},
+		{"a skip does not hide an error", []Result{{Status: Skip}, {Status: Error}}, false},
+		{"only skips is not a pass", []Result{{Status: Skip}, {Status: Skip}}, false},
+		{"an unknown status is not a pass", []Result{{Status: Pass}, {Status: "bogus"}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

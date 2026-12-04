@@ -16,6 +16,10 @@ const (
 	Fail Status = "fail"
 	// Error means the check could not run (for example the query failed to execute).
 	Error Status = "error"
+	// Skip means the check had nothing to judge, for example backup-size when the bucket holds
+	// a single backup. A skip is neither good nor bad: it never fails a run and never counts as
+	// a pass.
+	Skip Status = "skip"
 )
 
 // Result is what one check reports.
@@ -62,17 +66,21 @@ func RunAll(ctx context.Context, q Querier, checks []Check, now func() time.Time
 	return results
 }
 
-// AllPassed reports whether every result is a pass. An empty list is not a pass.
+// AllPassed reports whether no result failed and at least one passed. A skip is neutral: it
+// neither fails the run nor vouches for it, so a list of only skips is not a pass, and neither
+// is an empty list.
 func AllPassed(results []Result) bool {
-	if len(results) == 0 {
-		return false
-	}
+	passed := false
 	for _, r := range results {
-		if r.Status != Pass {
+		switch r.Status {
+		case Pass:
+			passed = true
+		case Skip:
+		default:
 			return false
 		}
 	}
-	return true
+	return passed
 }
 
 // AnyErrored reports whether at least one check could not run.

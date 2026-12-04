@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -28,6 +29,12 @@ type Config struct {
 type Source struct {
 	Type    string  `yaml:"type"`
 	Storage Storage `yaml:"storage"`
+	// MaxAge turns on the backup-age check: the newest backup must be at most this old.
+	// Zero (the default) leaves the check off.
+	MaxAge time.Duration `yaml:"max_age"`
+	// MinSizeRatio turns on the backup-size check: the newest backup must be at least this
+	// fraction of the one before it, for example 0.8. Zero (the default) leaves the check off.
+	MinSizeRatio float64 `yaml:"min_size_ratio"`
 }
 
 // Storage describes S3-compatible object storage.
@@ -71,7 +78,7 @@ func Load(path string) (*Config, error) {
 	dec := yaml.NewDecoder(f)
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
-		return nil, fmt.Errorf("parse config %s: %w", path, err)
+		return nil, fmt.Errorf("parse config %s: %w%s", path, err, durationHint(err))
 	}
 	if err := noMoreDocuments(dec); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
@@ -107,6 +114,14 @@ func (c *Config) Validate() error {
 			break
 		}
 	}
+	if c.Source.MaxAge < 0 {
+		add("source.max_age must not be negative")
+	}
+	// Zero means "off". Written as a negated range so that NaN, which compares false with
+	// everything, is rejected too.
+	if r := c.Source.MinSizeRatio; r != 0 && !(r > 0 && r <= 1) {
+		add("source.min_size_ratio must be above 0 and at most 1, for example 0.8 (got %v)", r)
+	}
 	if c.Target.Engine != "postgres" {
 		add("target.engine must be %q (got %q)", "postgres", c.Target.Engine)
 	}
@@ -122,6 +137,8 @@ func (c *Config) Validate() error {
 		switch {
 		case ch.Name == "":
 			add("checks[%d].name is required", i)
+		case ch.Name == check.NameBackupAge || ch.Name == check.NameBackupSize:
+			add("checks[%d]: the name %q is reserved for a built-in check", i, ch.Name)
 		case seen[ch.Name]:
 			add("checks[%d]: duplicate check name %q", i, ch.Name)
 		default:
@@ -145,4 +162,13 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// durationHint explains the one duration mistake people make: Go durations have no day unit.
+// The decoder's own message names the type but not the fix.
+func durationHint(err error) string {
+	if err != nil && strings.Contains(err.Error(), "time.Duration") {
+		return " (a duration is a number with a unit, such as 90m or 24h; there is no day unit, so write 24h, not 1d)"
+	}
+	return ""
 }
