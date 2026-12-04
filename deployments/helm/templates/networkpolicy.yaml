@@ -2,7 +2,12 @@
 {{- $store := .Values.networkPolicy.objectStore | default dict }}
 {{- if not $store.to }}{{ fail "networkPolicy.objectStore.to is required while networkPolicy.enabled is true: say where the object store is (see values.yaml), or set networkPolicy.enabled=false" }}{{ end }}
 {{- if not $store.ports }}{{ fail "networkPolicy.objectStore.ports is required while networkPolicy.enabled is true: give the object store's port (see values.yaml)" }}{{ end }}
-# Deny-all ingress (no ingress rules) and egress to DNS and the object store only. The sidecar
+{{- $resultsOn := kindIs "map" .Values.config.results }}
+{{- $results := .Values.networkPolicy.resultsStore | default dict }}
+{{- if and $resultsOn (not $results.to) }}{{ fail "networkPolicy.resultsStore.to is required while config.results is set and networkPolicy.enabled is true: say where the results store is (see values.yaml), or set networkPolicy.enabled=false" }}{{ end }}
+{{- if and $resultsOn (not $results.ports) }}{{ fail "networkPolicy.resultsStore.ports is required while config.results is set and networkPolicy.enabled is true: give the results store's port (see values.yaml)" }}{{ end }}
+# Deny-all ingress (no ingress rules) and egress to DNS, the object store and, when results are kept,
+# the results store only. The sidecar
 # shares the pod's network, so this covers it too. Loopback is not filtered, so the pod's own
 # postgres connection is unaffected.
 apiVersion: networking.k8s.io/v1
@@ -33,4 +38,10 @@ spec:
         {{- toYaml $store.to | nindent 8 }}
       ports:
         {{- toYaml $store.ports | nindent 8 }}
+    {{- if $resultsOn }}
+    - to:
+        {{- toYaml $results.to | nindent 8 }}
+      ports:
+        {{- toYaml $results.ports | nindent 8 }}
+    {{- end }}
 {{- end }}

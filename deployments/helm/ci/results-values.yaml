@@ -1,0 +1,10 @@
+# Layered over example-values.yaml by test.sh: a setup that keeps a report of every run.
+config:
+  results:
+    storage: {type: s3, bucket: kenshoo-results, region: af-casablanca-1, prefix: my-app/runs/}
+resultsCredentialsSecret: results-creds
+credentialsSecret: s3-creds
+networkPolicy:
+  resultsStore:
+    to: [{ipBlock: {cidr: 198.51.100.0/24}}]
+    ports: [{port: 8443, protocol: TCP}]

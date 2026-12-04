@@ -90,6 +90,25 @@ refuses "a zero restore timeout means the 15m default, so a deadline one second 
 refuses "0s is the same as 0" "must be at least" --set config.limits.restore_timeout=0s --set job.activeDeadlineSeconds=1199
 eq "a zero restore timeout with a deadline exactly at the 15m margin is accepted" CronJob '.spec.jobTemplate.spec.activeDeadlineSeconds' 1200 --set config.limits.restore_timeout=0 --set job.activeDeadlineSeconds=1200
 
+# The results store: its own bucket, its own Secret, its own egress rule.
+R="ci/results-values.yaml"
+eq_cfg "the results block reaches the config" '.results.storage.bucket' kenshoo-results -f "$R"
+eq "the results key comes from the results Secret" CronJob "$P"'.containers[0].env[] | select(.name == "KENSHOO_RESULTS_ACCESS_KEY_ID") | .valueFrom.secretKeyRef.name' results-creds -f "$R"
+eq "the results key uses its own Secret key" CronJob "$P"'.containers[0].env[] | select(.name == "KENSHOO_RESULTS_ACCESS_KEY_ID") | .valueFrom.secretKeyRef.key' KENSHOO_RESULTS_ACCESS_KEY_ID -f "$R"
+eq "the results secret comes from the results Secret" CronJob "$P"'.containers[0].env[] | select(.name == "KENSHOO_RESULTS_SECRET_ACCESS_KEY") | .valueFrom.secretKeyRef.name' results-creds -f "$R"
+eq "the results secret uses its own Secret key" CronJob "$P"'.containers[0].env[] | select(.name == "KENSHOO_RESULTS_SECRET_ACCESS_KEY") | .valueFrom.secretKeyRef.key' KENSHOO_RESULTS_SECRET_ACCESS_KEY -f "$R"
+eq "the backup credentials still come from their own Secret" CronJob "$P"'.containers[0].env[] | select(.name == "AWS_ACCESS_KEY_ID") | .valueFrom.secretKeyRef.name' s3-creds -f "$R"
+eq "results add one egress rule" NetworkPolicy '.spec.egress | length' 3 -f "$R"
+eq "the object store rule is unchanged by results" NetworkPolicy '.spec.egress[1].to[0].ipBlock.cidr' 203.0.113.0/24 -f "$R"
+eq "the results store peer comes from the values" NetworkPolicy '.spec.egress[2].to[0].ipBlock.cidr' 198.51.100.0/24 -f "$R"
+eq "the results store port comes from the values" NetworkPolicy '.spec.egress[2].ports[0].port' 8443 -f "$R"
+eq "with the policy off, results need no egress rule" NetworkPolicy '.kind' "" -f "$R" --set networkPolicy.enabled=false --set-json 'networkPolicy.resultsStore={}'
+refuses "results without credentials are refused" "config.results needs resultsCredentialsSecret" -f "$R" --set resultsCredentialsSecret=
+refuses "credentials without results are refused" "resultsCredentialsSecret is set but config.results is not" --set resultsCredentialsSecret=results-creds
+refuses "results may not share the backups' Secret" "must not be the same Secret" -f "$R" --set resultsCredentialsSecret=s3-creds
+refuses "results without a store peer are refused" "networkPolicy.resultsStore.to is required" -f "$R" --set-json 'networkPolicy.resultsStore.to=[]'
+refuses "results without a store port are refused" "networkPolicy.resultsStore.ports is required" -f "$R" --set-json 'networkPolicy.resultsStore.ports=[]'
+
 echo
 if [[ "$failures" -ne 0 ]]; then echo "$failures check(s) failed"; exit 1; fi
 echo "all checks passed"
