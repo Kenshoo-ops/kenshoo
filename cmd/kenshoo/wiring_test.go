@@ -67,7 +67,8 @@ type recDB struct {
 	dropErr    error
 	drops      int
 	dropCtxErr error
-	onQuery    func() // runs for every query, before it answers
+	onQuery    func()   // runs for every query, before it answers
+	queries    []string // the SQL of every query, in order
 }
 
 func (r *recDB) Name() string     { return "kenshoo_rec" }
@@ -78,7 +79,8 @@ func (r *recDB) Drop(ctx context.Context) error {
 	r.dropCtxErr = ctx.Err()
 	return r.dropErr
 }
-func (r *recDB) QueryScalar(context.Context, string) (string, error) {
+func (r *recDB) QueryScalar(_ context.Context, sql string) (string, error) {
+	r.queries = append(r.queries, sql)
 	if r.onQuery != nil {
 		r.onQuery()
 	}

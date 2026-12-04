@@ -232,7 +232,13 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 
 	checks := make([]check.Check, 0, len(cfg.Checks))
 	for _, c := range cfg.Checks {
-		ck, err := check.NewSQL(c.Name, c.SQL, c.Expect)
+		var ck check.Check
+		var err error
+		if c.Builtin != "" {
+			ck, err = check.NewBuiltin(c.Name, c.Builtin, c.Ignore)
+		} else {
+			ck, err = check.NewSQL(c.Name, c.SQL, c.Expect)
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return finish(exitError, failed, "")

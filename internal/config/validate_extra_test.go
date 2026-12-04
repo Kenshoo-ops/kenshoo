@@ -145,3 +145,69 @@ func TestBuiltInCheckNamesAreReserved(t *testing.T) {
 		}
 	}
 }
+
+// withChecks replaces the checks section of validYAML.
+func withChecks(checks string) string {
+	return validYAML[:strings.Index(validYAML, "checks:")] + "checks:\n" + checks
+}
+
+func TestBuiltinCheckLoadsAndIsNamedAfterItself(t *testing.T) {
+	cfg, err := Load(writeYAML(t, withChecks("  - builtin: no_empty_tables\n    ignore: [audit_log, app.sessions]\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Checks[0]
+	if c.Name != "no_empty_tables" || c.Builtin != "no_empty_tables" {
+		t.Errorf("check = %+v, want it named no_empty_tables", c)
+	}
+	if len(c.Ignore) != 2 || c.Ignore[0] != "audit_log" || c.Ignore[1] != "app.sessions" {
+		t.Errorf("Ignore = %v", c.Ignore)
+	}
+}
+
+func TestBuiltinCheckKeepsAnExplicitName(t *testing.T) {
+	cfg, err := Load(writeYAML(t, withChecks("  - name: nothing-empty\n    builtin: no_empty_tables\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Checks[0].Name != "nothing-empty" {
+		t.Errorf("Name = %q, want the one given", cfg.Checks[0].Name)
+	}
+}
+
+func TestBuiltinCheckMixesWithSQLChecks(t *testing.T) {
+	_, err := Load(writeYAML(t, withChecks("  - name: users\n    sql: SELECT 1\n    expect: \"> 0\"\n  - builtin: no_empty_tables\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuiltinCheckRejectsBadConfigurations(t *testing.T) {
+	tests := []struct {
+		name, checks, want string
+	}{
+		{"unknown builtin", "  - builtin: invalid_indexes\n", "unknown builtin"},
+		{"with sql", "  - builtin: no_empty_tables\n    sql: SELECT 1\n", "takes no sql or expect"},
+		{"with expect", "  - builtin: no_empty_tables\n    expect: \"= 0\"\n", "takes no sql or expect"},
+		{"bad ignore entry", "  - builtin: no_empty_tables\n    ignore: [\"a'b\"]\n", "ignore entry"},
+		{"ignore on an sql check", "  - name: users\n    sql: SELECT 1\n    expect: \"> 0\"\n    ignore: [t]\n", "ignore only applies to a builtin"},
+		{"two unnamed copies clash", "  - builtin: no_empty_tables\n  - builtin: no_empty_tables\n", "duplicate check name"},
+		{"no sql and no builtin", "  - name: users\n    expect: \"> 0\"\n", "sql is required"},
+		{"a typo in the key", "  - builtin: no_empty_tables\n    ignroe: [t]\n", "ignroe"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeYAML(t, withChecks(tt.checks)))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTwoBuiltinsWithDifferentNamesAndIgnoreListsLoad(t *testing.T) {
+	_, err := Load(writeYAML(t, withChecks("  - name: a\n    builtin: no_empty_tables\n    ignore: [x]\n  - name: b\n    builtin: no_empty_tables\n    ignore: [y]\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+}

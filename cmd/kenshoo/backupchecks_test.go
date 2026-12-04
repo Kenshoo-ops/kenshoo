@@ -331,3 +331,42 @@ func TestTheReportedAgeAndTheCheckValueShareOneClockReading(t *testing.T) {
 		t.Errorf("age_seconds = %d: the test clock did not move", age)
 	}
 }
+
+// builtinConfig replaces the checks of the harness config with the given YAML list items.
+func (h *harness) withChecks(t *testing.T, checks string) {
+	t.Helper()
+	i := strings.Index(wiringConfig, "checks:")
+	if i < 0 {
+		t.Fatal("the test config has no checks section")
+	}
+	h.cfg = wiringConfig[:i] + "checks:\n" + checks
+}
+
+func TestABuiltinCheckRunsWithItsOwnQueryAndIsReportedByName(t *testing.T) {
+	h := newHarness(t)
+	h.db.scalar = "0"
+	h.withChecks(t, "  - builtin: no_empty_tables\n    ignore: [audit_log]\n")
+	code, out, _ := h.run(context.Background(), t)
+	r := wantReport(t, h, code, 0, "verified", "")
+	wantChecks(t, r, checkLine{"no_empty_tables", "pass", "0"})
+	if r.Checks[0].Expect != "= 0" {
+		t.Errorf("expect = %q, want = 0", r.Checks[0].Expect)
+	}
+	if len(h.db.queries) != 1 || !strings.Contains(h.db.queries[0], "c.relname <> 'audit_log'") {
+		t.Errorf("queries = %q, want the built-in query with the ignore list", h.db.queries)
+	}
+	contains(t, "stdout", out, "no_empty_tables")
+}
+
+func TestABuiltinCheckThatFindsEmptyTablesFailsTheRunWithoutNamingThem(t *testing.T) {
+	h := newHarness(t)
+	h.db.scalar = "4"
+	h.withChecks(t, "  - builtin: no_empty_tables\n    ignore: [audit_log]\n")
+	code, out, errOut := h.run(context.Background(), t)
+	r := wantReport(t, h, code, 6, "check_failed", "")
+	wantChecks(t, r, checkLine{"no_empty_tables", "fail", "4"})
+	contains(t, "stdout", out, "4 table(s) have no rows")
+	if strings.Contains(out+errOut, "audit_log") {
+		t.Errorf("the output names a table:\n%s%s", out, errOut)
+	}
+}
