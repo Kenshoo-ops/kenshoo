@@ -7,16 +7,19 @@ The 15m fallback mirrors DefaultRestoreTimeout in internal/config/config.go: kee
 */ -}}
 {{- $base := mustToDate "2006-01-02" "2000-01-01" -}}
 {{- $timeout := dig "limits" "restore_timeout" "15m" .Values.config | toString -}}
-{{- $restore := sub ((mustDateModify $timeout $base).Unix) ($base.Unix) -}}
-{{- if lt (int64 $restore) 0 -}}
+{{- /* In nanoseconds: whole seconds would read 500ms as zero, which means the 15m default */ -}}
+{{- $nanos := sub ((mustDateModify $timeout $base).UnixNano) ($base.UnixNano) -}}
+{{- if lt (int64 $nanos) 0 -}}
 {{- /* kenshoo refuses a negative timeout at startup, so every run would exit 2 */ -}}
 {{- fail (printf "config.limits.restore_timeout (%s) must not be negative" $timeout) -}}
 {{- end -}}
-{{- if eq (int64 $restore) 0 -}}
+{{- if eq (int64 $nanos) 0 -}}
 {{- /* Go reads an unset or zero limits.restore_timeout as the 15m default */ -}}
 {{- $timeout = "15m" -}}
-{{- $restore = sub ((mustDateModify $timeout $base).Unix) ($base.Unix) -}}
+{{- $nanos = sub ((mustDateModify $timeout $base).UnixNano) ($base.UnixNano) -}}
 {{- end -}}
+{{- /* Rounded up: a 1.5s timeout needs 2 s of the deadline, not 1 */ -}}
+{{- $restore := div (add $nanos 999999999) 1000000000 -}}
 {{- $margin := 300 -}}
 {{- $deadline := int64 .Values.job.activeDeadlineSeconds -}}
 {{- if lt $deadline (add $restore $margin) -}}
