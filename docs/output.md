@@ -23,7 +23,7 @@ Exit 1 is the one to read twice: it means "could not judge", never "the backup i
 Every run builds one report. By default it only exists inside kenshoo and the output is the same as ever. Two flags let a program read it:
 
 - `--format json` prints the report on stdout and **nothing else**, so it can be piped straight into `jq`. The progress lines that normally go to stdout go to stderr instead.
-- `--report <path>` also writes the report to a file, with or without `--format json`. The file is created with mode `0600`. A symbolic link, a device or a named pipe is refused, and an existing regular file is replaced. If the file cannot be written, kenshoo prints a warning and the exit code is unchanged: losing the report never changes what the run found.
+- `--report <path>` also writes the report to a file, with or without `--format json`. The file has mode `0600`, also when it already existed with another mode. A symbolic link, a device or a named pipe is refused, and an existing regular file is replaced. If the file cannot be written, kenshoo prints a warning and the exit code is unchanged: losing the report never changes what the run found.
 
 `--version`, `--validate` and a flag error have no report and always answer in plain text. Every other run has one, even a run that ends early, so a timeout or a missing `KENSHOO_ADMIN_DSN` still produces JSON.
 

@@ -65,6 +65,12 @@ func writeReportFile(path string, b []byte) error {
 		f.Close()
 		return errors.New("refusing to write: it is not a regular file")
 	}
+	// The open's 0600 applies only to a new file; an existing one keeps its mode unless it is set
+	// here, on the open file and before anything is written.
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
 	if err := f.Truncate(0); err != nil {
 		f.Close()
 		return err
