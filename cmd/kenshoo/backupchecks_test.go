@@ -14,7 +14,6 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
-// withSourceKeys adds lines to the source section of the harness config.
 func (h *harness) withSourceKeys(t *testing.T, lines string) {
 	t.Helper()
 	h.cfg = strings.Replace(wiringConfig, "  type: pg_dump\n", "  type: pg_dump\n"+lines, 1)
@@ -177,7 +176,6 @@ func TestAnEmptyBucketIsNoBackupAndNothingIsDownloadedOrProvisioned(t *testing.T
 	}
 }
 
-// failingList is a store that cannot be listed.
 type failingList struct {
 	storage.Store
 	err error
@@ -299,7 +297,6 @@ func TestAnObjectDeletedAfterTheListingIsKenshooNotJudging(t *testing.T) {
 	contains(t, "stderr", errOut, "error: fetch backup: ")
 }
 
-// fixedListing answers every listing with l.
 type fixedListing struct {
 	storage.Store
 	l storage.Listing

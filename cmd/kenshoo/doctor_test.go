@@ -21,7 +21,6 @@ import (
 
 var doctorT0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 
-// countingStore is a real in-memory store that counts downloads.
 type countingStore struct {
 	*storage.MemStore
 	downloads int
@@ -267,7 +266,6 @@ func TestDoctorReportsAConfigThatFailsValidation(t *testing.T) {
 	contains(t, "stdout", stdout, "fail config", "at least one check is required")
 }
 
-// resultsConfig is the test config with a results block.
 func (r *doctorRig) withResults(t *testing.T, env map[string]string) {
 	t.Helper()
 	cfg := strings.Replace(wiringConfig, "target:", "results:\n  storage:\n    type: s3\n    bucket: kenshoo-results\n    region: af-casablanca-1\n    prefix: runs/\ntarget:", 1)

@@ -9,7 +9,6 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/storage"
 )
 
-// fakeDB stands in for a provisioned database.
 type fakeDB struct {
 	major  int
 	scalar string

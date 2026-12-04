@@ -162,7 +162,6 @@ func writeHistoryText(w io.Writer, prefix string, reports []report.Report) {
 	}
 }
 
-// knownState returns s when it is one of kenshoo's states, and "unknown" otherwise.
 func knownState(s string) string {
 	switch verify.State(s) {
 	case verify.Verified, verify.RestoreFailed, verify.CheckFailed, verify.NoBackup, verify.Error:

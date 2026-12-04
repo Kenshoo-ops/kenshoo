@@ -139,7 +139,6 @@ func (h *harness) backup(size int, modified time.Time) {
 	h.mem.Put(backupKey, make([]byte, size), modified)
 }
 
-// deps is the harness as the seams a run takes from the outside world.
 func (h *harness) deps() deps {
 	return deps{
 		newStore: func(context.Context, config.Storage) (storage.Store, error) { return h.store, nil },

@@ -48,7 +48,6 @@ func (s *stepTimer) closeAt(t time.Time) {
 	s.open = ""
 }
 
-// duration returns how long the named step took, as recorded.
 func (s *stepTimer) duration(name string) (time.Duration, bool) {
 	for _, st := range s.steps {
 		if st.Name == name {

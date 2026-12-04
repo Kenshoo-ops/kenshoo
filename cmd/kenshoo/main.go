@@ -46,11 +46,8 @@ const (
 	exitCheckFailed    = 6
 )
 
-// storeFactory builds the Store that a configuration points at.
-// Production uses the S3-compatible store, tests use an in-memory one.
 type storeFactory func(ctx context.Context, s config.Storage) (storage.Store, error)
 
-// database is the throwaway database a run restores into and queries.
 type database interface {
 	check.Querier
 	Name() string
@@ -62,7 +59,6 @@ type database interface {
 // The preflight asks the real database about extensions: losing this method must not compile.
 var _ restorer.ExtensionProber = pgdb.Database{}
 
-// provisionFunc creates the throwaway database on the server adminDSN points at.
 type provisionFunc func(ctx context.Context, adminDSN string) (database, error)
 
 // deps is everything a run takes from the outside world, so tests can replace it.
@@ -145,8 +141,6 @@ func exitCode(s verify.State) int {
 	}
 }
 
-// runWith runs kenshoo and returns the process exit code. The report of the run is built by
-// runReport; a later change prints it.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) int {
 	// The subcommands. They must come first: a flag-style run never reads a word after its flags.
 	if len(args) > 0 {

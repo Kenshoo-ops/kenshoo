@@ -8,7 +8,6 @@ import (
 	"github.com/Kenshoo-ops/kenshoo/internal/report"
 )
 
-// Output formats of a run.
 const (
 	formatText = "text"
 	formatJSON = "json"
@@ -77,5 +76,4 @@ func writeReportFile(path string, b []byte) error {
 	return f.Close()
 }
 
-// errSymlink is returned when the report path is a symbolic link.
 var errSymlink = errors.New("refusing to write: it is a symbolic link")
