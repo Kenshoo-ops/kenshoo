@@ -150,8 +150,20 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	configPath := fs.String("config", "kenshoo.yaml", "path to the configuration file")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	validateOnly := fs.Bool("validate", false, "validate the configuration and exit")
+	format := fs.String("format", formatText, "output format: text, or json (stdout carries only the report, progress goes to stderr)")
+	reportPath := fs.String("report", "", "also write the JSON report to this file (created with mode 0600)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage, nil
+	}
+	if *format != formatText && *format != formatJSON {
+		fmt.Fprintf(stderr, "error: --format must be %s or %s, not %q\n", formatText, formatJSON, *format)
+		return exitUsage, nil
+	}
+	// In JSON mode stdout is for the report alone, so a program can pipe it straight into a parser.
+	// Progress is the same text as before, just on stderr.
+	progress := stdout
+	if *format == formatJSON {
+		progress = stderr
 	}
 
 	if *showVersion {
@@ -169,6 +181,11 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	finish := func(code int, state, reason string) (int, *report.Report) {
 		rep.State, rep.Reason, rep.ExitCode = state, reason, code
 		rep.FinishedAt = report.Time(d.now())
+		if !emit(rep, *format, *reportPath, stdout, stderr) {
+			// No report could be built, so there is no verdict to hand on: kenshoo could not judge.
+			code = exitError
+			rep.ExitCode = code
+		}
 		return code, rep
 	}
 	failed := string(verify.Error)
@@ -240,7 +257,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		}
 	}()
 	rep.Backup = backupOf(art, d.now())
-	fmt.Fprintf(stdout, "fetched backup %s\n", art.Name)
+	fmt.Fprintf(progress, "fetched backup %s\n", art.Name)
 
 	db, err := d.provision(ctx, adminDSN)
 	if err != nil {
@@ -264,7 +281,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		fmt.Fprintf(stderr, "error: the throwaway server runs PostgreSQL %d but target.version is %d: point %s at a server of that version\n", got, wantMajor, adminDSNEnv)
 		return finish(exitError, failed, "")
 	}
-	fmt.Fprintf(stdout, "provisioned %s on PostgreSQL %d\n", db.Name(), db.ServerMajor())
+	fmt.Fprintf(progress, "provisioned %s on PostgreSQL %d\n", db.Name(), db.ServerMajor())
 
 	target := restorer.Target{DSN: db.DSN(), ServerMajor: db.ServerMajor(), Debug: d.getenv(debugRestoreEnv) == "1"}
 	if p, ok := db.(restorer.ExtensionProber); ok {
@@ -302,12 +319,12 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		}
 		return finish(exitCode(state), string(state), reason)
 	}
-	fmt.Fprintf(stdout, "restored backup into %s\n", db.Name())
+	fmt.Fprintf(progress, "restored backup into %s\n", db.Name())
 
 	results := check.RunAll(ctx, db, checks)
 	rep.Checks = checksOf(results)
 	for _, r := range results {
-		fmt.Fprintf(stdout, "%-5s %s: %s\n", r.Status, r.Name, r.Detail)
+		fmt.Fprintf(progress, "%-5s %s: %s\n", r.Status, r.Name, r.Detail)
 	}
 	state := verify.Decide(nil, nil, results)
 	reason := ""
@@ -317,7 +334,7 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 		}
 		reason = endReason(ctx)
 	}
-	fmt.Fprintf(stdout, "verdict: %s\n", state)
+	fmt.Fprintf(progress, "verdict: %s\n", state)
 	return finish(exitCode(state), string(state), reason)
 }
 
