@@ -32,19 +32,19 @@ func TestIsNewer(t *testing.T) {
 
 // Go randomizes map iteration order, so without a tie-break the winner among objects with the
 // same time would change from run to run.
-func TestMemStoreLatestEqualTimeIsDeterministic(t *testing.T) {
+func TestMemStoreRecentEqualTimeIsDeterministic(t *testing.T) {
 	base := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	for run := 0; run < 20; run++ {
 		s := NewMemStore()
 		for i := 0; i < 20; i++ {
 			s.Put(fmt.Sprintf("app/backup-%02d.dump", i), []byte("x"), base)
 		}
-		got, err := s.Latest(context.Background(), "app/", "")
+		got, err := s.Recent(context.Background(), "app/", "", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Key != "app/backup-19.dump" {
-			t.Fatalf("run %d: Latest = %q, want app/backup-19.dump", run, got.Key)
+		if len(got.Newest) != 1 || got.Newest[0].Key != "app/backup-19.dump" {
+			t.Fatalf("run %d: newest = %v, want app/backup-19.dump", run, keysOf(got.Newest))
 		}
 	}
 }
@@ -67,7 +67,7 @@ func s3ListTied(keys ...string) string {
 	return b.String()
 }
 
-func TestS3Store_LatestEqualTimeTieBreaksByKey(t *testing.T) {
+func TestS3StoreRecentEqualTimeTieBreaksByKey(t *testing.T) {
 	orders := map[string][]string{
 		"ascending listing":  {"my-app/a.dump", "my-app/b.dump"},
 		"descending listing": {"my-app/b.dump", "my-app/a.dump"},
@@ -76,12 +76,12 @@ func TestS3Store_LatestEqualTimeTieBreaksByKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := fakeS3(t, map[string]string{"": s3ListTied(keys...)}, nil)
 			st := newTestS3Store(t, srv)
-			got, err := st.Latest(context.Background(), "my-app/", "")
+			got, err := st.Recent(context.Background(), "my-app/", "", 1)
 			if err != nil {
-				t.Fatalf("Latest: %v", err)
+				t.Fatalf("Recent: %v", err)
 			}
-			if got.Key != "my-app/b.dump" {
-				t.Errorf("Latest = %q, want my-app/b.dump", got.Key)
+			if len(got.Newest) != 1 || got.Newest[0].Key != "my-app/b.dump" {
+				t.Errorf("newest = %v, want my-app/b.dump", keysOf(got.Newest))
 			}
 		})
 	}

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,19 +19,19 @@ var suffixCases = []struct {
 	{name: "empty suffix keeps the newest object", suffix: "", want: "my-app/B.DUMP"},
 }
 
-func TestMemStoreLatestSuffix(t *testing.T) {
+func TestMemStoreRecentSuffix(t *testing.T) {
 	s := NewMemStore()
 	base := time.Date(2026, 10, 26, 3, 0, 0, 0, time.UTC)
 	s.Put("my-app/a.dump", []byte("d"), base)
 	s.Put("my-app/a.dump.sha256", []byte("c"), base.Add(24*time.Hour))
 	s.Put("my-app/B.DUMP", []byte("u"), base.Add(48*time.Hour))
 	for _, tc := range suffixCases {
-		got, err := s.Latest(context.Background(), "my-app/", tc.suffix)
-		checkSuffixResult(t, tc.name, tc.want, tc.noBackup, got, err)
+		l, err := s.Recent(context.Background(), "my-app/", tc.suffix, 1)
+		checkSuffixResult(t, tc.name, tc.want, tc.noBackup, l, err)
 	}
 }
 
-func TestS3StoreLatestSuffix(t *testing.T) {
+func TestS3StoreRecentSuffix(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>` + s3TestBucket + `</Name><Prefix>my-app/</Prefix><KeyCount>3</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>`)
 	for _, o := range [][2]string{
@@ -46,24 +45,24 @@ func TestS3StoreLatestSuffix(t *testing.T) {
 
 	st := newTestS3Store(t, fakeS3(t, map[string]string{"": b.String()}, nil))
 	for _, tc := range suffixCases {
-		got, err := st.Latest(context.Background(), "my-app/", tc.suffix)
-		checkSuffixResult(t, tc.name, tc.want, tc.noBackup, got, err)
+		l, err := st.Recent(context.Background(), "my-app/", tc.suffix, 1)
+		checkSuffixResult(t, tc.name, tc.want, tc.noBackup, l, err)
 	}
 }
 
-func checkSuffixResult(t *testing.T, name, want string, noBackup bool, got Object, err error) {
+func checkSuffixResult(t *testing.T, name, want string, noBackup bool, got Listing, err error) {
 	t.Helper()
-	if noBackup {
-		if !errors.Is(err, ErrNoBackup) {
-			t.Errorf("%s: got %q, %v; want ErrNoBackup", name, got.Key, err)
-		}
-		return
-	}
 	if err != nil {
 		t.Errorf("%s: unexpected error: %v", name, err)
 		return
 	}
-	if got.Key != want {
-		t.Errorf("%s: got %q, want %q", name, got.Key, want)
+	if noBackup {
+		if got.Count != 0 || len(got.Newest) != 0 {
+			t.Errorf("%s: got %+v, want nothing", name, got)
+		}
+		return
+	}
+	if len(got.Newest) != 1 || got.Newest[0].Key != want {
+		t.Errorf("%s: got %v, want %q", name, keysOf(got.Newest), want)
 	}
 }

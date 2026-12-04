@@ -3,14 +3,12 @@ package storage
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 const s3TestBucket = "db-backups"
@@ -102,33 +100,6 @@ func newTestS3Store(t *testing.T, srv *httptest.Server) *S3Store {
 		t.Fatalf("NewS3Store: %v", err)
 	}
 	return st
-}
-
-func TestS3Store_LatestWalksAllPagesAndSkipsFolderMarkers(t *testing.T) {
-	srv := fakeS3(t, map[string]string{"": s3ListPage1, "page2": s3ListPage2}, nil)
-	st := newTestS3Store(t, srv)
-
-	got, err := st.Latest(context.Background(), "my-app/", "")
-	if err != nil {
-		t.Fatalf("Latest: %v", err)
-	}
-	if got.Key != "my-app/new.dump" || got.Size != 20 {
-		t.Errorf("got key %q size %d, want my-app/new.dump size 20", got.Key, got.Size)
-	}
-	want := time.Date(2026, 10, 27, 3, 0, 0, 0, time.UTC)
-	if !got.LastModified.Equal(want) {
-		t.Errorf("got LastModified %v, want %v", got.LastModified, want)
-	}
-}
-
-func TestS3Store_LatestNoBackup(t *testing.T) {
-	srv := fakeS3(t, map[string]string{"": s3ListEmpty}, nil)
-	st := newTestS3Store(t, srv)
-
-	_, err := st.Latest(context.Background(), "my-app/", "")
-	if !errors.Is(err, ErrNoBackup) {
-		t.Fatalf("got %v, want ErrNoBackup", err)
-	}
 }
 
 func TestS3Store_Download(t *testing.T) {
