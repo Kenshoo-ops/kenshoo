@@ -42,6 +42,12 @@
       "status": "skip",
       "detail": "skipped: there is no backup to size",
       "fix": ""
+    },
+    {
+      "name": "results",
+      "status": "fail",
+      "detail": "results.storage is configured but KENSHOO_RESULTS_SECRET_ACCESS_KEY is not set: a run would stop with exit 2",
+      "fix": "set the results credentials; they are not the AWS_* ones used for the backups"
     }
   ]
 }

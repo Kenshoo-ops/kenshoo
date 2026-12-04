@@ -120,7 +120,7 @@ func TestDoctorHealthyText(t *testing.T) {
 	if code != exitVerified {
 		t.Fatalf("exit = %d, want 0\n%s%s", code, stdout, stderr)
 	}
-	contains(t, "stdout", stdout, "ok   config", "ok   admin_db", "ok   server_version", "ok   pg_restore", "ok   bucket", "ok   disk", "result: ok")
+	contains(t, "stdout", stdout, "ok   config", "ok   admin_db", "ok   server_version", "ok   pg_restore", "ok   bucket", "ok   disk", "skip results", "result: ok")
 	if stderr != "" {
 		t.Errorf("stderr = %q, want nothing", stderr)
 	}
@@ -143,8 +143,8 @@ func TestDoctorJSONIsOnlyTheDocument(t *testing.T) {
 	if !doc.OK || doc.ExitCode != code || code != 0 {
 		t.Errorf("ok=%v document exit_code=%d process exit=%d, want true, 0, 0", doc.OK, doc.ExitCode, code)
 	}
-	if len(doc.Checks) != 6 {
-		t.Errorf("got %d checks, want 6", len(doc.Checks))
+	if len(doc.Checks) != 7 {
+		t.Errorf("got %d checks, want 7", len(doc.Checks))
 	}
 	if stderr != "" {
 		t.Errorf("stderr = %q: nothing but the document is printed", stderr)
@@ -265,4 +265,57 @@ func TestDoctorReportsAConfigThatFailsValidation(t *testing.T) {
 		t.Errorf("exit = %d, want 1", code)
 	}
 	contains(t, "stdout", stdout, "fail config", "at least one check is required")
+}
+
+// resultsConfig is the test config with a results block.
+func (r *doctorRig) withResults(t *testing.T, env map[string]string) {
+	t.Helper()
+	cfg := strings.Replace(wiringConfig, "target:", "results:\n  storage:\n    type: s3\n    bucket: kenshoo-results\n    region: af-casablanca-1\n    prefix: runs/\ntarget:", 1)
+	path := filepath.Join(t.TempDir(), "kenshoo.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.cfgPath = path
+	base := r.d.getenv
+	r.d.getenv = func(k string) string {
+		if v, ok := env[k]; ok {
+			return v
+		}
+		return base(k)
+	}
+}
+
+func TestDoctorChecksTheResultsStoreWithTheResultsCredentials(t *testing.T) {
+	r := newDoctorRig(t)
+	var gotID, gotSecret string
+	var gotStorage config.Storage
+	r.d.newResults = func(_ context.Context, s config.Storage, id, secret string) (storage.ResultsStore, error) {
+		gotStorage, gotID, gotSecret = s, id, secret
+		return storage.NewMemStore(), nil
+	}
+	r.withResults(t, map[string]string{resultsKeyEnv: "RKEY", resultsSecretEnv: "rsecret", "AWS_ACCESS_KEY_ID": "BACKUPKEY"})
+	code, stdout, _ := r.run("--config", r.cfgPath)
+	if code != exitVerified {
+		t.Fatalf("exit = %d\n%s", code, stdout)
+	}
+	contains(t, "stdout", stdout, "ok   results")
+	if gotID != "RKEY" || gotSecret != "rsecret" || gotStorage.Bucket != "kenshoo-results" {
+		t.Errorf("the results client got id=%q secret=%q storage=%+v, want the KENSHOO_RESULTS_* pair and the results storage", gotID, gotSecret, gotStorage)
+	}
+	if strings.Contains(stdout, "rsecret") {
+		t.Errorf("stdout leaks the results secret:\n%s", stdout)
+	}
+}
+
+func TestDoctorFailsWhenAResultsCredentialIsMissing(t *testing.T) {
+	r := newDoctorRig(t)
+	r.withResults(t, map[string]string{resultsKeyEnv: "RKEY"})
+	code, stdout, _ := r.run("--config", r.cfgPath)
+	if code != exitError {
+		t.Fatalf("exit = %d, want 1\n%s", code, stdout)
+	}
+	contains(t, "stdout", stdout, "fail results", resultsSecretEnv)
+	if strings.Contains(stdout, resultsKeyEnv) {
+		t.Errorf("stdout names %s, which is set:\n%s", resultsKeyEnv, stdout)
+	}
 }

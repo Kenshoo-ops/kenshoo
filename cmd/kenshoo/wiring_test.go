@@ -94,7 +94,13 @@ func (r *recDB) ExtensionStatus(context.Context, string) (installed, available, 
 
 type harness struct {
 	fr           *fakeRestorer
-	rs           restorer.Restorer // used instead of fr when set
+	rs           restorer.Restorer    // used instead of fr when set
+	res          *storage.MemStore    // the results bucket, empty by default
+	resStore     storage.ResultsStore // what the run is given as results store; res unless a test wraps it
+	resErr       error                // makes building the results store fail
+	resCreds     [][2]string          // the credentials every results store was built with
+	env          map[string]string    // extra environment variables
+	ids          int
 	mem          *storage.MemStore // the bucket, holding one backup by default
 	store        storage.Store     // what the run is given as its store; mem unless a test wraps it
 	db           *recDB
@@ -119,6 +125,8 @@ func newHarness(t *testing.T) *harness {
 		mem: storage.NewMemStore(),
 	}
 	h.store = h.mem
+	h.res = storage.NewMemStore()
+	h.resStore = h.res
 	h.backup(4096, reportUploaded)
 	return h
 }
@@ -131,14 +139,9 @@ func (h *harness) backup(size int, modified time.Time) {
 	h.mem.Put(backupKey, make([]byte, size), modified)
 }
 
-// run executes one full run with fakes. Every output of every test is checked for the DSN password.
-func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stderr string) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "kenshoo.yaml")
-	if err := os.WriteFile(path, []byte(h.cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d := deps{
+// deps is the harness as the seams a run takes from the outside world.
+func (h *harness) deps() deps {
+	return deps{
 		newStore: func(context.Context, config.Storage) (storage.Store, error) { return h.store, nil },
 		now:      h.now,
 		newRestorer: func(string) (restorer.Restorer, error) {
@@ -164,9 +167,30 @@ func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stde
 			if k == adminDSNEnv && !h.noAdminDSN {
 				return fakeAdminDSN
 			}
-			return ""
+			return h.env[k]
+		},
+		newResults: func(_ context.Context, _ config.Storage, id, secret string) (storage.ResultsStore, error) {
+			h.resCreds = append(h.resCreds, [2]string{id, secret})
+			if h.resErr != nil {
+				return nil, h.resErr
+			}
+			return h.resStore, nil
+		},
+		newID: func() string {
+			h.ids++
+			return fmt.Sprintf("id%04d", h.ids)
 		},
 	}
+}
+
+// run executes one full run with fakes. Every output of every test is checked for the DSN password.
+func (h *harness) run(ctx context.Context, t *testing.T) (code int, stdout, stderr string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "kenshoo.yaml")
+	if err := os.WriteFile(path, []byte(h.cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := h.deps()
 	var out, errOut bytes.Buffer
 	code, h.rep = runReport(ctx, append([]string{"--config", path}, h.args...), &out, &errOut, d)
 	h.checkReportInvariants(t, code)
