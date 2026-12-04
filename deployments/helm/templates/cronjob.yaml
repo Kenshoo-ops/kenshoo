@@ -73,6 +73,18 @@ spec:
                       name: {{ .Values.credentialsSecret | quote }}
                       key: AWS_SECRET_ACCESS_KEY
                 {{- end }}
+                {{- if .Values.resultsCredentialsSecret }}
+                - name: KENSHOO_RESULTS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.resultsCredentialsSecret | quote }}
+                      key: KENSHOO_RESULTS_ACCESS_KEY_ID
+                - name: KENSHOO_RESULTS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.resultsCredentialsSecret | quote }}
+                      key: KENSHOO_RESULTS_SECRET_ACCESS_KEY
+                {{- end }}
               securityContext:
                 runAsUser: 65532
                 runAsGroup: 65532

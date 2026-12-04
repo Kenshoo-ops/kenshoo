@@ -29,6 +29,12 @@ postgres:
 # Leave empty if the pod gets credentials another way.
 credentialsSecret: ""
 
+# Existing Secret with KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY for the
+# results store. Required when config.results is set, refused when it is not, and it must be a
+# different Secret from credentialsSecret: the results store never shares credentials with the
+# backups.
+resultsCredentialsSecret: ""
+
 resources:
   kenshoo:
     requests: {cpu: 50m, memory: 64Mi}
@@ -48,6 +54,14 @@ config:
       prefix: ""
       # endpoint: http://store.example.svc:8333   # for a self-hosted S3-compatible store
   checks: []
+  # Optional. Keep a report of every run in a separate bucket or prefix (needs resultsCredentialsSecret
+  # and networkPolicy.resultsStore). Same shape as config.source.storage, without a suffix:
+  # results:
+  #   storage:
+  #     type: s3
+  #     bucket: kenshoo-results
+  #     region: <region>
+  #     prefix: my-app/runs/
   limits:
     restore_timeout: 15m
 
@@ -63,3 +77,7 @@ networkPolicy:
   #   to: [{ipBlock: {cidr: 203.0.113.0/24}}]
   #   ports: [{port: 443, protocol: TCP}]
   objectStore: {}
+  # Required only when config.results is set, for the same reason: the run writes its report to
+  # the results store, so the policy must let it reach it. Name the store even when it is the same
+  # server as objectStore; the rules are separate on purpose.
+  resultsStore: {}

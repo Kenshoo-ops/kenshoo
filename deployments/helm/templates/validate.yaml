@@ -18,3 +18,19 @@ The 15m fallback mirrors DefaultRestoreTimeout in internal/config/config.go: kee
 {{- if lt $deadline (add $restore $margin) -}}
 {{- fail (printf "job.activeDeadlineSeconds (%d) must be at least config.limits.restore_timeout (%s = %d s) plus %d s for pod startup" $deadline $timeout $restore $margin) -}}
 {{- end -}}
+
+{{- /*
+The results store has its own credentials and its own Secret. kenshoo itself stops a run with exit 2
+when a results block has no credentials, so the chart refuses first, at render time, instead of
+letting every night's run fail. A Secret with no results block is a typo, so it is refused too.
+*/ -}}
+{{- $resultsOn := kindIs "map" .Values.config.results -}}
+{{- if and $resultsOn (not .Values.resultsCredentialsSecret) -}}
+{{- fail "config.results needs resultsCredentialsSecret: a Secret with KENSHOO_RESULTS_ACCESS_KEY_ID and KENSHOO_RESULTS_SECRET_ACCESS_KEY" -}}
+{{- end -}}
+{{- if and (not $resultsOn) .Values.resultsCredentialsSecret -}}
+{{- fail "resultsCredentialsSecret is set but config.results is not: the credentials would be unused" -}}
+{{- end -}}
+{{- if and $resultsOn (eq (toString .Values.resultsCredentialsSecret) (toString .Values.credentialsSecret)) -}}
+{{- fail "resultsCredentialsSecret must not be the same Secret as credentialsSecret: the results store never shares credentials with the backups" -}}
+{{- end -}}
