@@ -107,6 +107,7 @@ func TestNoReportForVersionValidateAndBadFlags(t *testing.T) {
 		"--version":       {"--version"},
 		"--validate":      {"--validate", "--config", good},
 		"an unknown flag": {"--nope"},
+		"--help":          {"--help"},
 	} {
 		var out, errOut bytes.Buffer
 		if _, rep := runReport(context.Background(), args, &out, &errOut, d); rep != nil {

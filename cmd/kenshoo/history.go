@@ -49,7 +49,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer, d 
 	last := fs.Int("last", defaultHistoryLast, fmt.Sprintf("how many of the most recent reports to show (1 to %d)", maxHistoryLast))
 	format := fs.String("format", formatText, "output format: text, or json (stdout carries only the document)")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage
+		return parseExit(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: unexpected argument %q\n", fs.Arg(0))

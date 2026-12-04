@@ -21,7 +21,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer, d d
 	configPath := fs.String("config", "kenshoo.yaml", "path to the configuration file")
 	format := fs.String("format", formatText, "output format: text, or json (stdout carries only the document)")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage
+		return parseExit(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: unexpected argument %q\n", fs.Arg(0))
